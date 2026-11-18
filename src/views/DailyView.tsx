@@ -1,0 +1,290 @@
+import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { ChevronDown, GripVertical, ListChecks, Repeat, TextAlignStart, Trash } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useRef, useState } from "react";
+import { AddTaskInput } from "../components/AddTaskInput";
+import { CategoryChips, CategoryLabel } from "../components/CategoryPicker";
+import { confirmDialog } from "../components/Dialog";
+import { EffortFields, EffortMeta } from "../components/Effort";
+import { EmptyState, Page, ViewHeader } from "../components/Layout";
+import { SubtaskList } from "../components/SubtaskList";
+import { NotesField, SectionLabel } from "../components/TaskItem";
+import { api } from "../lib/api";
+import { attempt, useLive, useStore } from "../lib/store";
+import type { Template } from "../lib/types";
+
+export function DailyView() {
+  const templates = useLive(() => api.listTemplates(), []);
+  const [order, setOrder] = useState<Template[]>([]);
+  useEffect(() => setOrder(templates ?? []), [templates]);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const activeCount = order.filter((t) => t.active).length;
+
+  const onEnd = (e: DragEndEvent) => {
+    if (!e.over || e.active.id === e.over.id) return;
+    const next = arrayMove(
+      order,
+      order.findIndex((t) => t.id === e.active.id),
+      order.findIndex((t) => t.id === e.over!.id),
+    );
+    setOrder(next);
+    attempt(() => api.reorderTemplates(next.map((t) => t.id)));
+  };
+
+  return (
+    <Page>
+      <ViewHeader
+        eyebrow="Daily Aufgaben"
+        title="Jeden Tag"
+        subtitle="Aufgaben, die du jeden Tag erledigst. Sie erscheinen automatisch jeden Morgen als eigene Aufgaben in deiner Tagesliste. Verpasste Daily Aufgaben werden nicht nachgeholt."
+        right={
+          order.length > 0 && (
+            <div className="text-right text-[12px] leading-tight text-ink-3">
+              <div className="tabular text-[15px] font-semibold text-ink">{activeCount}</div>
+              aktiv
+            </div>
+          )
+        }
+      />
+      <AddTaskInput
+        placeholder="Neue Daily Aufgabe, z. B. „Supplemente nehmen“"
+        onSubmit={(title, cat) => attempt(() => api.createTemplate(title, cat))}
+      />
+      {templates && order.length === 0 && (
+        <EmptyState
+          icon={<Repeat size={20} />}
+          title="Noch keine Daily Aufgaben"
+          text="Lege Routinen wie „Sport machen“ oder „Lesen“ an – sie erscheinen ab heute jeden Tag automatisch."
+        />
+      )}
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onEnd}>
+        <SortableContext items={order.map((t) => t.id)} strategy={verticalListSortingStrategy}>
+          <AnimatePresence initial={false}>
+            {order.map((t) => (
+              <SortableTemplate key={t.id} template={t} />
+            ))}
+          </AnimatePresence>
+        </SortableContext>
+      </DndContext>
+      {order.length > 0 && (
+        <p className="mt-5 text-[12px] leading-relaxed text-ink-3">
+          Änderungen gelten ab der nächsten erzeugten Aufgabe – die Aufgabe von heute bleibt unverändert. Deaktivierte Daily Aufgaben werden nicht erzeugt, bis du sie wieder einschaltest.
+        </p>
+      )}
+    </Page>
+  );
+}
+
+function SortableTemplate({ template }: { template: Template }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: template.id });
+  return (
+    <div ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition }} className={isDragging ? "relative z-10" : "relative"}>
+      <TemplateItem template={template} dragProps={{ ...attributes, ...listeners }} dragging={isDragging} />
+    </div>
+  );
+}
+
+function TemplateItem({
+  template, dragProps, dragging,
+}: { template: Template; dragProps: React.HTMLAttributes<HTMLElement>; dragging: boolean }) {
+  const categories = useStore((s) => s.categories);
+  const [expanded, setExpanded] = useState(false);
+  const category = categories.find((c) => c.id === template.categoryId);
+
+  const remove = async () => {
+    const ok = await confirmDialog({
+      title: "Daily Aufgabe löschen?",
+      message: (
+        <>
+          „{template.title}“ wird ab morgen nicht mehr erstellt. Bereits erstellte Aufgaben – auch die von heute – bleiben erhalten.
+          <br />
+          Wenn du sie nur pausieren möchtest, kannst du sie stattdessen deaktivieren.
+        </>
+      ),
+      confirmLabel: "Löschen",
+      danger: true,
+    });
+    if (ok) {
+      await attempt(() => api.deleteTemplate(template.id));
+      useStore.getState().toast({ message: `„${template.title}“ gelöscht` });
+    }
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, height: 0 }}
+      animate={{ opacity: 1, height: "auto" }}
+      exit={{ opacity: 0, height: 0 }}
+      transition={{ duration: 0.2 }}
+    >
+      <div className="pb-1.5">
+        <div
+          className={`group/row relative rounded-xl border bg-surface transition-[border-color,box-shadow,opacity] ${
+            expanded || dragging ? "border-line-strong shadow-pop" : "border-line shadow-card hover:border-line-strong"
+          }`}
+        >
+          <div
+            {...(expanded ? {} : dragProps)}
+            role="button"
+            tabIndex={0}
+            aria-expanded={expanded}
+            aria-label={`Daily Aufgabe „${template.title}“`}
+            onClick={() => setExpanded((e) => !e)}
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return;
+              if (e.key === "Enter") {
+                e.preventDefault();
+                setExpanded((x) => !x);
+              } else dragProps.onKeyDown?.(e as never);
+            }}
+            className="flex min-h-[50px] items-center gap-3 rounded-xl py-2 pl-3.5 pr-2 outline-offset-[-2px]"
+          >
+            {!expanded && (
+              <GripVertical size={14} className="absolute -left-[18px] top-1/2 -translate-y-1/2 text-ink-3 opacity-0 transition-opacity group-hover/row:opacity-70" />
+            )}
+            <span className={`grid size-7 shrink-0 place-items-center rounded-lg ${template.active ? "bg-accent-soft text-accent-text" : "bg-surface-2 text-ink-3"}`}>
+              <Repeat size={14} strokeWidth={2.2} />
+            </span>
+            <div className={`min-w-0 flex-1 transition-opacity ${template.active ? "" : "opacity-55"}`}>
+              {expanded ? <TemplateTitle template={template} /> : <div className="truncate text-[14px]">{template.title}</div>}
+              <div className="mt-0.5 flex items-center gap-3 text-[12px] text-ink-3">
+                {!template.active && <span>Pausiert</span>}
+                {category && <CategoryLabel category={category} />}
+                <EffortMeta difficulty={template.difficulty} durationMin={template.durationMin} />
+                {template.subtasks.length > 0 && (
+                  <span className="tabular inline-flex items-center gap-1">
+                    <ListChecks size={12} /> {template.subtasks.length}
+                  </span>
+                )}
+                {template.notes.trim() && !expanded && <TextAlignStart size={12} />}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+              <Switch
+                checked={template.active}
+                label={template.active ? "Aktiv – zum Pausieren klicken" : "Pausiert – zum Aktivieren klicken"}
+                onChange={(active) => attempt(() => api.setTemplateActive(template.id, active))}
+              />
+              <button
+                type="button"
+                aria-label="Daily Aufgabe löschen"
+                onClick={remove}
+                className={`grid size-7 place-items-center rounded-lg text-ink-3 transition hover:bg-surface-2 hover:text-danger focus-visible:opacity-100 ${
+                  expanded ? "" : "opacity-0 group-hover/row:opacity-100"
+                }`}
+              >
+                <Trash size={15} />
+              </button>
+              <button
+                type="button"
+                aria-label={expanded ? "Zuklappen" : "Aufklappen"}
+                onClick={() => setExpanded((e) => !e)}
+                className="grid size-7 place-items-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink-2"
+              >
+                <ChevronDown size={16} className={`transition-transform duration-200 ${expanded ? "rotate-180" : ""}`} />
+              </button>
+            </div>
+          </div>
+          <AnimatePresence initial={false}>
+            {expanded && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.22, ease: [0.25, 0.8, 0.3, 1] }}
+                className="overflow-hidden"
+              >
+                <div className="space-y-4 border-t border-line px-4 pb-4 pt-3.5 pl-[54px]">
+                  <NotesField value={template.notes} onSave={(n) => attempt(() => api.updateTemplateNotes(template.id, n))} />
+                  <section>
+                    <SectionLabel>Unteraufgaben (werden jeden Tag mit erstellt)</SectionLabel>
+                    <div className="-ml-6">
+                      <SubtaskList
+                        items={template.subtasks}
+                        onAdd={(title) => attempt(() => api.addTemplateSubtask(template.id, title))}
+                        onRename={(id, title) => attempt(() => api.updateTemplateSubtask(id, title))}
+                        onDelete={(id) => attempt(() => api.deleteTemplateSubtask(id))}
+                        onReorder={(ids) => attempt(() => api.reorderTemplateSubtasks(template.id, ids))}
+                      />
+                    </div>
+                  </section>
+                  <section>
+                    <SectionLabel>Aufwand</SectionLabel>
+                    <EffortFields
+                      difficulty={template.difficulty}
+                      durationMin={template.durationMin}
+                      onDifficulty={(v) => attempt(() => api.setTemplateDifficulty(template.id, v))}
+                      onDuration={(v) => attempt(() => api.setTemplateDuration(template.id, v))}
+                    />
+                  </section>
+                  <section>
+                    <SectionLabel>Kategorie</SectionLabel>
+                    <CategoryChips value={template.categoryId} onChange={(id) => attempt(() => api.setTemplateCategory(template.id, id))} />
+                  </section>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+function TemplateTitle({ template }: { template: Template }) {
+  const [value, setValue] = useState(template.title);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (document.activeElement !== ref.current) setValue(template.title);
+  }, [template.title]);
+  const commit = () => {
+    const v = value.trim();
+    if (!v) setValue(template.title);
+    else if (v !== template.title) attempt(() => api.updateTemplateTitle(template.id, v));
+  };
+  return (
+    <input
+      ref={ref}
+      value={value}
+      aria-label="Titel"
+      onChange={(e) => setValue(e.target.value)}
+      onClick={(e) => e.stopPropagation()}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") ref.current?.blur();
+        if (e.key === "Escape") {
+          setValue(template.title);
+          setTimeout(() => ref.current?.blur());
+        }
+      }}
+      className="-my-0.5 w-full bg-transparent py-0.5 text-[14px] font-medium text-ink outline-none"
+    />
+  );
+}
+
+export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      title={label}
+      onClick={() => onChange(!checked)}
+      className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors duration-200 ${checked ? "bg-accent" : "bg-surface-3"}`}
+    >
+      <motion.span
+        className="absolute top-[3px] size-4 rounded-full bg-white shadow-[0_1px_2px_rgb(0_0_0/0.25)]"
+        initial={false}
+        animate={{ left: checked ? 19 : 3 }}
+        transition={{ type: "spring", stiffness: 600, damping: 35 }}
+      />
+    </button>
+  );
+}

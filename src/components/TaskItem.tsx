@@ -1,0 +1,476 @@
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import {
+  ArrowRight, CalendarClock, CalendarPlus, ChevronDown, ChevronLeft, Ellipsis, GripVertical, Inbox,
+  ListChecks, Repeat, Sun, Tag, TextAlignStart, Trash,
+} from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { memo, useEffect, useRef, useState, type HTMLAttributes } from "react";
+import { copyToDay, deleteTask, moveTask } from "../lib/actions";
+import { api } from "../lib/api";
+import { addDays, formatRelative, formatShort } from "../lib/dates";
+import { attempt, useStore } from "../lib/store";
+import type { Task } from "../lib/types";
+import { CategoryChips, CategoryLabel, CategoryMenuList } from "./CategoryPicker";
+import { Checkbox } from "./Checkbox";
+import { DatePicker } from "./DatePicker";
+import { EffortFields, EffortMeta } from "./Effort";
+import { MenuItem, MenuLabel, MenuSeparator, Popover } from "./Popover";
+import { SubtaskList } from "./SubtaskList";
+
+/** Wo die Aufgabe angezeigt wird – bestimmt die verfügbaren Aktionen. */
+export type TaskContext = "day" | "general" | "overdue";
+
+/** Zeit, in der man den Haken sieht, bevor die Aufgabe zu „Erledigt“ wandert. */
+const DONE_DELAY = 420;
+
+export function SortableTaskItem({ task, context }: { task: Task; context: TaskContext }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: task.id,
+    data: { task },
+  });
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={isDragging ? "relative z-10 opacity-40" : "relative"}
+    >
+      <TaskItem task={task} context={context} dragProps={{ ...attributes, ...listeners }} />
+    </div>
+  );
+}
+
+interface Props {
+  task: Task;
+  context: TaskContext;
+  dragProps?: HTMLAttributes<HTMLElement>;
+}
+
+export const TaskItem = memo(function TaskItem({ task, context, dragProps }: Props) {
+  const categories = useStore((s) => s.categories);
+  const today = useStore((s) => s.today);
+  const [expanded, setExpanded] = useState(false);
+  const [checked, setChecked] = useState(task.done);
+  const timer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    if (timer.current === undefined) setChecked(task.done);
+  }, [task.done]);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const toggle = (done: boolean) => {
+    setChecked(done);
+    window.clearTimeout(timer.current);
+    if (done === task.done) {
+      timer.current = undefined;
+      return;
+    }
+    const run = () => {
+      timer.current = undefined;
+      attempt(() => api.setTaskDone(task.id, done));
+    };
+    if (done) timer.current = window.setTimeout(run, DONE_DELAY);
+    else run();
+  };
+
+  const category = categories.find((c) => c.id === task.categoryId);
+  const subDone = task.subtasks.filter((s) => s.done).length;
+  const allSubsDone = task.subtasks.length > 0 && subDone === task.subtasks.length;
+  const nextPlanned = task.plannedDates.find((d) => d >= today);
+  const hasMeta =
+    task.kind === "daily" || category || task.subtasks.length > 0 || task.notes.trim() || nextPlanned || context === "overdue" ||
+    task.difficulty !== null || task.durationMin !== null;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, height: 0 }}
+      animate={{ opacity: 1, height: "auto" }}
+      exit={{ opacity: 0, height: 0, transition: { duration: 0.18 } }}
+      transition={{ duration: 0.2, ease: [0.25, 0.8, 0.3, 1] }}
+      className="overflow-visible"
+    >
+      <div className="pb-1.5">
+        <div
+          data-task-id={task.id}
+          data-task-title={task.title}
+          className={`group/row relative rounded-xl border bg-surface transition-[border-color,box-shadow] duration-150 ${
+            expanded ? "border-line-strong shadow-pop" : "border-line shadow-card hover:border-line-strong"
+          }`}
+        >
+          {/* Kopfzeile: Klick klappt auf, Ziehen verschiebt */}
+          <div
+            {...(expanded ? {} : dragProps)}
+            role="button"
+            tabIndex={0}
+            aria-expanded={expanded}
+            aria-label={`Aufgabe „${task.title}“`}
+            onClick={() => setExpanded((e) => !e)}
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return;
+              if (e.key === "Enter") {
+                e.preventDefault();
+                setExpanded((x) => !x);
+              } else dragProps?.onKeyDown?.(e as never);
+            }}
+            className="flex min-h-[46px] items-center gap-3 rounded-xl py-2 pl-3.5 pr-2 outline-offset-[-2px]"
+          >
+            {!expanded && dragProps && (
+              <GripVertical
+                size={14}
+                className="absolute -left-[18px] top-1/2 -translate-y-1/2 text-ink-3 opacity-0 transition-opacity group-hover/row:opacity-70"
+              />
+            )}
+            <Checkbox
+              checked={checked}
+              onChange={toggle}
+              label={`„${task.title}“ als ${checked ? "unerledigt" : "erledigt"} markieren`}
+            />
+            <div className="min-w-0 flex-1">
+              {expanded ? (
+                <TitleInput task={task} />
+              ) : (
+                <div
+                  className={`truncate text-[14px] transition-colors duration-200 ${
+                    checked ? "text-ink-3 line-through decoration-ink-3/50" : "text-ink"
+                  }`}
+                >
+                  {task.title}
+                </div>
+              )}
+              {hasMeta && (
+                <div className="mt-0.5 flex min-w-0 items-center gap-3 overflow-hidden text-[12px] text-ink-3">
+                  {task.kind === "daily" && (
+                    <span className="inline-flex items-center gap-1 text-accent-text/80" title="Daily Aufgabe – wiederholt sich jeden Tag">
+                      <Repeat size={11} strokeWidth={2.2} />
+                      Daily
+                    </span>
+                  )}
+                  {context === "overdue" && task.date && (
+                    <span className="inline-flex items-center gap-1 text-ink-2">
+                      <CalendarClock size={12} />
+                      {formatRelative(task.date, today)}
+                    </span>
+                  )}
+                  {category && <CategoryLabel category={category} />}
+                  <EffortMeta difficulty={task.difficulty} durationMin={task.durationMin} />
+                  {task.subtasks.length > 0 && (
+                    <span className={`tabular inline-flex items-center gap-1 ${allSubsDone ? "text-success" : ""}`}>
+                      <ListChecks size={12} />
+                      {subDone}/{task.subtasks.length}
+                    </span>
+                  )}
+                  {task.notes.trim() && !expanded && (
+                    <span className="inline-flex items-center" title="Hat Notizen">
+                      <TextAlignStart size={12} />
+                    </span>
+                  )}
+                  {nextPlanned && (
+                    <span className="inline-flex items-center gap-1 text-accent-text/90">
+                      <CalendarPlus size={12} />
+                      eingeplant: {formatRelative(nextPlanned, today)}
+                      {task.plannedDates.filter((d) => d >= today).length > 1 && " …"}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+              {context === "overdue" && (
+                <button
+                  type="button"
+                  onClick={() => moveTask(task, today)}
+                  className="mr-1 inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-accent-text hover:bg-accent-soft"
+                >
+                  Auf heute <ArrowRight size={12} />
+                </button>
+              )}
+              <TaskMenu task={task} context={context} visible={expanded} />
+              <button
+                type="button"
+                aria-label={expanded ? "Zuklappen" : "Aufklappen"}
+                onClick={() => setExpanded((e) => !e)}
+                className="grid size-7 place-items-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink-2"
+              >
+                <ChevronDown size={16} className={`transition-transform duration-200 ${expanded ? "rotate-180" : ""}`} />
+              </button>
+            </div>
+          </div>
+
+          <AnimatePresence initial={false}>
+            {expanded && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.22, ease: [0.25, 0.8, 0.3, 1] }}
+                className="overflow-hidden"
+              >
+                <TaskDetails task={task} />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </div>
+    </motion.div>
+  );
+});
+
+function TitleInput({ task }: { task: Task }) {
+  const [value, setValue] = useState(task.title);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (document.activeElement !== ref.current) setValue(task.title);
+  }, [task.title]);
+  const commit = () => {
+    const v = value.trim();
+    if (!v) setValue(task.title);
+    else if (v !== task.title) attempt(() => api.updateTaskTitle(task.id, v));
+  };
+  return (
+    <input
+      ref={ref}
+      value={value}
+      aria-label="Titel"
+      onChange={(e) => setValue(e.target.value)}
+      onClick={(e) => e.stopPropagation()}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") ref.current?.blur();
+        if (e.key === "Escape") {
+          setValue(task.title);
+          setTimeout(() => ref.current?.blur());
+        }
+      }}
+      className="-my-0.5 w-full bg-transparent py-0.5 text-[14px] font-medium text-ink outline-none"
+    />
+  );
+}
+
+function TaskDetails({ task }: { task: Task }) {
+  return (
+    <div className="space-y-4 border-t border-line px-4 pb-4 pt-3.5 pl-[46px]">
+      <NotesField
+        value={task.notes}
+        onSave={(notes) => attempt(() => api.updateTaskNotes(task.id, notes))}
+      />
+      <section>
+        <SectionLabel>Unteraufgaben</SectionLabel>
+        <div className="-ml-6">
+          <SubtaskList
+            items={task.subtasks}
+            onAdd={(title) => attempt(() => api.addSubtask(task.id, title))}
+            onRename={(id, title) => attempt(() => api.updateSubtaskTitle(id, title))}
+            onToggle={(id, done) => attempt(() => api.setSubtaskDone(id, done))}
+            onDelete={(id) => attempt(() => api.deleteSubtask(id))}
+            onReorder={(ids) => attempt(() => api.reorderSubtasks(task.id, ids))}
+          />
+        </div>
+      </section>
+      <section>
+        <SectionLabel>Aufwand</SectionLabel>
+        <EffortFields
+          difficulty={task.difficulty}
+          durationMin={task.durationMin}
+          onDifficulty={(v) => attempt(() => api.setTaskDifficulty(task.id, v))}
+          onDuration={(v) => attempt(() => api.setTaskDuration(task.id, v))}
+        />
+      </section>
+      <section>
+        <SectionLabel>Kategorie</SectionLabel>
+        <CategoryChips value={task.categoryId} onChange={(id) => attempt(() => api.setTaskCategory(task.id, id))} />
+      </section>
+    </div>
+  );
+}
+
+export function SectionLabel({ children }: { children: React.ReactNode }) {
+  return <div className="mb-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-ink-3">{children}</div>;
+}
+
+/** Notizfeld – speichert automatisch während des Tippens. */
+export function NotesField({ value, onSave }: { value: string; onSave: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const latest = useRef(value);
+  useEffect(() => {
+    if (document.activeElement !== ref.current) {
+      setText(value);
+      latest.current = value;
+    }
+  }, [value]);
+  const flush = () => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    if (ref.current && ref.current.value !== latest.current) {
+      latest.current = ref.current.value;
+      onSave(ref.current.value);
+    }
+  };
+  // Beim Zuklappen nichts verlieren
+  useEffect(() => () => flush(), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <textarea
+      ref={ref}
+      value={text}
+      rows={1}
+      placeholder="Notizen hinzufügen …"
+      aria-label="Notizen"
+      onChange={(e) => {
+        setText(e.target.value);
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(flush, 600);
+      }}
+      onBlur={flush}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") ref.current?.blur();
+      }}
+      className="block max-h-[40vh] min-h-[22px] w-full resize-none bg-transparent text-[13px] leading-relaxed text-ink-2 outline-none placeholder:text-ink-3"
+    />
+  );
+}
+
+type MenuPage = "main" | "date" | "category";
+
+function TaskMenu({ task, context, visible }: { task: Task; context: TaskContext; visible: boolean }) {
+  const today = useStore((s) => s.today);
+  const setView = useStore((s) => s.setView);
+  const [open, setOpen] = useState(false);
+  const [page, setPage] = useState<MenuPage>("main");
+  const anchor = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setOpen(false);
+    setTimeout(() => setPage("main"), 150);
+  };
+  const tomorrow = addDays(today, 1);
+  const isGeneral = context === "general";
+  const isDaily = task.kind === "daily";
+  /** Allgemeine Aufgaben werden kopiert, Tagesaufgaben verschoben. */
+  const toDay = (date: string) => {
+    close();
+    if (isGeneral) copyToDay(task, date);
+    else moveTask(task, date);
+  };
+
+  return (
+    <>
+      <button
+        ref={anchor}
+        type="button"
+        aria-label="Aktionen"
+        onClick={() => setOpen((o) => !o)}
+        className={`grid size-7 place-items-center rounded-lg text-ink-3 transition hover:bg-surface-2 hover:text-ink-2 focus-visible:opacity-100 ${
+          visible || open ? "opacity-100" : "opacity-0 group-hover/row:opacity-100"
+        }`}
+      >
+        <Ellipsis size={16} />
+      </button>
+      <Popover open={open} onClose={close} anchor={anchor} width={page === "date" ? 264 : 236}>
+        {page === "main" && (
+          <div>
+            {!isDaily && (
+              <>
+                <MenuLabel>{isGeneral ? "Einplanen (als Kopie)" : "Verschieben"}</MenuLabel>
+                {task.date !== today && (
+                  <MenuItem icon={<Sun size={15} />} onClick={() => toDay(today)}>
+                    {isGeneral ? "Für heute" : "Auf heute"}
+                  </MenuItem>
+                )}
+                {task.date !== tomorrow && (
+                  <MenuItem icon={<ArrowRight size={15} />} onClick={() => toDay(tomorrow)}>
+                    {isGeneral ? "Für morgen" : "Auf morgen"}
+                  </MenuItem>
+                )}
+                <MenuItem icon={<CalendarPlus size={15} />} onClick={() => setPage("date")}>
+                  Anderer Tag …
+                </MenuItem>
+                {!isGeneral && (
+                  <MenuItem
+                    icon={<Inbox size={15} />}
+                    onClick={() => {
+                      close();
+                      moveTask(task, null);
+                    }}
+                  >
+                    Später erledigen
+                  </MenuItem>
+                )}
+                <MenuSeparator />
+              </>
+            )}
+            <MenuItem icon={<Tag size={15} />} onClick={() => setPage("category")}>
+              Kategorie …
+            </MenuItem>
+            {isDaily && task.templateId !== null && (
+              <MenuItem
+                icon={<Repeat size={15} />}
+                onClick={() => {
+                  close();
+                  setView("daily");
+                }}
+              >
+                Daily Vorlage bearbeiten
+              </MenuItem>
+            )}
+            <MenuSeparator />
+            <MenuItem
+              danger
+              icon={<Trash size={15} />}
+              onClick={() => {
+                close();
+                deleteTask(task);
+              }}
+            >
+              Löschen
+            </MenuItem>
+          </div>
+        )}
+        {page === "date" && (
+          <div>
+            <BackButton onClick={() => setPage("main")} label={isGeneral ? "Tag zum Einplanen wählen" : "Verschieben auf …"} />
+            <DatePicker today={today} value={task.date} min={today} onSelect={toDay} />
+          </div>
+        )}
+        {page === "category" && (
+          <div>
+            <BackButton onClick={() => setPage("main")} label="Kategorie" />
+            <CategoryMenuList
+              value={task.categoryId}
+              onChange={(id) => {
+                close();
+                attempt(() => api.setTaskCategory(task.id, id));
+              }}
+            />
+          </div>
+        )}
+      </Popover>
+    </>
+  );
+}
+
+function BackButton({ onClick, label }: { onClick: () => void; label: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="mb-1 flex w-full items-center gap-1 rounded-lg px-1.5 py-1.5 text-[12px] font-medium text-ink-2 hover:bg-surface-2"
+    >
+      <ChevronLeft size={14} /> {label}
+    </button>
+  );
+}
+
+/** Darstellung beim Ziehen. */
+export function TaskRowPreview({ task }: { task: Task }) {
+  return (
+    <div className="flex min-h-[46px] cursor-grabbing items-center gap-3 rounded-xl border border-line-strong bg-surface py-2 pl-3.5 pr-4 shadow-pop">
+      <span className="size-5 shrink-0 rounded-full border-[1.5px] border-ink-3" />
+      <span className="truncate text-[14px]">{task.title}</span>
+      {task.date && <span className="ml-auto shrink-0 text-[12px] text-ink-3">{formatShort(task.date)}</span>}
+    </div>
+  );
+}

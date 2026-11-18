@@ -1,0 +1,105 @@
+<p align="center">
+  <img src="assets/icon.png" width="96" alt="Dailo-Icon">
+</p>
+
+<h1 align="center">Dailo</h1>
+
+<p align="center">
+  <b>Ruhige, persönliche Aufgabenplanung für den Mac.</b><br>
+  Heute · die nächsten Tage · tägliche Routinen · ehrliche Statistiken – komplett offline.
+</p>
+
+<p align="center">
+  <a href="../../releases/latest"><b>⬇︎ Download für macOS</b></a> &nbsp;·&nbsp;
+  <a href="docs/ANLEITUNG.md">Anleitung</a> &nbsp;·&nbsp;
+  <a href="#datenschutz">Datenschutz</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/heute-dark.png">
+    <img src="docs/screenshots/heute-light.png" alt="Dailo – Ansicht „Heute“" width="860">
+  </picture>
+</p>
+
+---
+
+Dailo ist eine bewusst einfache To-do-App: kein Kalender, keine Konten, keine Cloud. Du siehst auf einen Blick, was heute ansteht, planst die nächsten Tage und lässt tägliche Routinen automatisch erscheinen.
+
+## Funktionen
+
+- **Heute** – alle Aufgaben des Tages mit Fortschritt. Unerledigtes von früheren Tagen holst du mit einem Klick nach heute.
+- **Wochenübersicht** – die nächsten 7 Tage als Leiste. Aufgaben per Drag & Drop auf einen anderen Tag ziehen.
+- **Daily Aufgaben** – Routinen wie „Sport machen“ einmal anlegen, sie erscheinen jeden Tag als eigene Aufgabe. Verpasste werden nicht nachgeholt.
+- **Allgemeine Aufgaben** – alles ohne festen Tag. Zum Einplanen auf einen Tag ziehen (wird kopiert, das Original bleibt).
+- **Unteraufgaben, Notizen, Kategorien** mit dezenten Farben.
+- **Schwierigkeit (1–10) und geschätzte Dauer** – optional, mit Sortierung nach Dauer, Schwierigkeit oder Kategorie.
+- **Statistik** – Serien, Erfüllungsquote, Verlauf, Aktivitätskalender, Wochentage, Tageszeiten, Kategorien, Ausblick auf die nächsten 14 Tage.
+- **Erkenntnisse** – jeden Tag ein neuer *Fakt des Tages* über dich (z. B. dein Sweet Spot an Aufgaben pro Tag oder an welchem Wochentag eine Routine am häufigsten ausfällt), dazu alle erkannten Muster auf einen Blick.
+- **Hell & Dunkel** (oder automatisch), sechs Akzentfarben, Tastaturkürzel.
+- **Automatische tägliche Sicherungen**, Export und Wiederherstellung.
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/woche-light.png" alt="Wochenübersicht"></td>
+    <td><img src="docs/screenshots/aufgabe-dark.png" alt="Aufgeklappte Aufgabe mit Unteraufgaben"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/statistik-dark.png" alt="Statistik"></td>
+    <td><img src="docs/screenshots/erkenntnisse-light.png" alt="Erkenntnisse"></td>
+  </tr>
+</table>
+
+## Download & Installation
+
+1. Lade die neueste `Dailo_…_universal.dmg` unter **[Releases](../../releases/latest)** herunter. Sie läuft auf Macs mit Apple-Chip und auf Intel-Macs ab macOS 11.
+2. DMG öffnen und **Dailo** in den Ordner **Programme** ziehen.
+3. **Erster Start:** Dailo ist nicht bei Apple notarisiert (dafür wäre ein kostenpflichtiges Entwicklerkonto nötig), deshalb fragt macOS beim ersten Öffnen nach:
+   - Dailo öffnen → Hinweis schließen → **Systemeinstellungen → Datenschutz & Sicherheit** → unten bei „Dailo wurde blockiert“ auf **Dennoch öffnen** klicken.
+   - Erscheint stattdessen *„Dailo ist beschädigt und kann nicht geöffnet werden“*, entferne einmalig den Download-Vermerk im Terminal:
+     ```bash
+     xattr -dr com.apple.quarantine /Applications/Dailo.app
+     ```
+
+Danach startet Dailo ganz normal. Die vollständige Bedienungsanleitung steht in **[docs/ANLEITUNG.md](docs/ANLEITUNG.md)**.
+
+## Datenschutz
+
+- **Alles bleibt auf deinem Mac.** Dailo baut keinerlei Netzwerkverbindungen auf – kein Konto, keine Cloud, kein Tracking, keine Absturzberichte. Die Oberfläche darf per Sicherheitsrichtlinie ausschließlich mit dem lokalen Programmteil sprechen.
+- **Keine KI.** Statistiken und Erkenntnisse werden lokal mit festen Rechenregeln aus deinen Aufgaben berechnet.
+- **Datensparsam:** Gespeichert wird nur, was du einträgst, plus wann du Aufgaben erledigst und welche Routinen verpasst wurden (für Quoten und Serien). Gelöschte Inhalte werden in der Datei überschrieben.
+- **Du entscheidest**, wie lange der Verlauf (für immer, 1 Jahr, 6 oder 3 Monate) und wie viele Sicherungen aufbewahrt werden.
+
+Speicherort: `~/Library/Application Support/app.dailo.desktop/` (Datenbank `dailo.sqlite` + Ordner `Backups`). Tipp: Mit eingeschaltetem **FileVault** sind die Daten auch bei Verlust des Macs geschützt.
+
+## Selbst bauen
+
+Voraussetzungen: macOS, [Node.js](https://nodejs.org) ≥ 22, [Rust](https://rustup.rs) über rustup und die Xcode Command Line Tools (`xcode-select --install`).
+
+```bash
+git clone <URL dieses Repositorys> dailo && cd dailo
+npm install
+npm run tauri dev                                         # App im Entwicklungsmodus starten
+
+rustup target add x86_64-apple-darwin                     # einmalig, für die Intel-Variante
+npm run tauri build -- --target universal-apple-darwin    # fertige App + DMG
+```
+
+Ergebnis: `src-tauri/target/universal-apple-darwin/release/bundle/` (`macos/Dailo.app` und `dmg/Dailo_…_universal.dmg`).
+Nur für den eigenen Apple-Silicon-Mac reicht `npm run tauri build` (Ergebnis unter `src-tauri/target/release/bundle/`).
+
+Tests:
+
+```bash
+npm run test:rust          # Datenlogik, Daily-Erzeugung, Sicherungen, Migrationen
+npm test                   # Datumslogik, Statistik, Erkenntnisse, Sortierung, Schnittstelle
+npm run build && npm run test:e2e   # UI-Test in WebKit mit Screenshots
+```
+
+## Technik
+
+[Tauri 2](https://tauri.app) · Rust · SQLite · React 19 · TypeScript · Tailwind CSS 4 · Motion · dnd-kit. Der Download ist rund 6 MB groß, die App startet in unter einer Sekunde.
+
+## Lizenz
+
+[MIT](LICENSE)

@@ -1,0 +1,191 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ------------------------------------------------------------------
+   Farb-Tokens. Hell: warmes Papier statt reinem Weiß.
+   Dunkel: tiefes, leicht kühles Anthrazit – kein invertiertes Weiß.
+   ------------------------------------------------------------------ */
+:root {
+  --bg: #f3f2ee;          /* Fensterhintergrund / Seitenleiste */
+  --canvas: #f9f8f5;      /* Arbeitsfläche */
+  --surface: #ffffff;     /* Aufgabenkarten */
+  --surface-2: #f3f2ef;   /* Eingabefelder, Hover */
+  --surface-3: #eae9e4;
+  --line: rgb(30 28 24 / 0.07);
+  --line-strong: rgb(30 28 24 / 0.12);
+  --text: #1d1c1a;
+  --text-2: #5d5b56;
+  --text-3: #908d86;
+  --shadow: 0 1px 2px rgb(30 28 24 / 0.04), 0 1px 1px rgb(30 28 24 / 0.02);
+  --shadow-lg: 0 12px 32px -8px rgb(30 28 24 / 0.18), 0 2px 6px rgb(30 28 24 / 0.06);
+  --danger: #d6455d;
+  --success: #2f9e6e;
+
+  /* Diagramme: feste, geprüfte Farben (unabhängig von der Akzentfarbe) */
+  --chart-1: #6c5ce7;
+  --chart-2: #d9a24a;
+  --heat-0: #eceae4;
+  --heat-1: #d3cdf7;
+  --heat-2: #ab9ff1;
+  --heat-3: #8676ea;
+  --heat-4: #5a48d6;
+
+  --accent: #6c5ce7;
+  --accent-hover: #5b4bd6;
+  --accent-soft: rgb(108 92 231 / 0.1);
+  --accent-softer: rgb(108 92 231 / 0.06);
+  --accent-text: #5847d6;
+  color-scheme: light;
+}
+
+:root[data-accent="blue"]     { --accent: #2f6fed; --accent-hover: #245fd6; --accent-soft: rgb(47 111 237 / 0.1); --accent-softer: rgb(47 111 237 / 0.06); --accent-text: #2459c9; }
+:root[data-accent="teal"]     { --accent: #0f9488; --accent-hover: #0c7f75; --accent-soft: rgb(15 148 136 / 0.1); --accent-softer: rgb(15 148 136 / 0.06); --accent-text: #0b7a70; }
+:root[data-accent="rose"]     { --accent: #e0445f; --accent-hover: #c9354f; --accent-soft: rgb(224 68 95 / 0.1); --accent-softer: rgb(224 68 95 / 0.06); --accent-text: #c1324c; }
+:root[data-accent="amber"]    { --accent: #d97a0b; --accent-hover: #bf6a07; --accent-soft: rgb(217 122 11 / 0.11); --accent-softer: rgb(217 122 11 / 0.06); --accent-text: #b35f05; }
+:root[data-accent="graphite"] { --accent: #4a4a52; --accent-hover: #38383f; --accent-soft: rgb(74 74 82 / 0.1); --accent-softer: rgb(74 74 82 / 0.06); --accent-text: #3b3b42; }
+
+.dark {
+  --bg: #121215;
+  --canvas: #18181c;
+  --surface: #1f1f24;
+  --surface-2: #26262c;
+  --surface-3: #2e2e35;
+  --line: rgb(255 255 255 / 0.06);
+  --line-strong: rgb(255 255 255 / 0.1);
+  --text: #ececf0;
+  --text-2: #a5a5ae;
+  --text-3: #6f6f79;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-lg: 0 16px 40px -8px rgb(0 0 0 / 0.6), 0 2px 8px rgb(0 0 0 / 0.3);
+  --danger: #f06c82;
+  --success: #4cc38a;
+
+  --chart-1: #8b7cff;
+  --chart-2: #c0883c;
+  --heat-0: #26262c;
+  --heat-1: #3a3463;
+  --heat-2: #574ba3;
+  --heat-3: #7a6be0;
+  --heat-4: #a397ff;
+
+  --accent: #8b7cff;
+  --accent-hover: #9d90ff;
+  --accent-soft: rgb(139 124 255 / 0.16);
+  --accent-softer: rgb(139 124 255 / 0.08);
+  --accent-text: #a89dff;
+  color-scheme: dark;
+}
+.dark[data-accent="blue"]     { --accent: #5b92ff; --accent-hover: #75a3ff; --accent-soft: rgb(91 146 255 / 0.16); --accent-softer: rgb(91 146 255 / 0.08); --accent-text: #85adff; }
+.dark[data-accent="teal"]     { --accent: #2dbfa9; --accent-hover: #46cdb9; --accent-soft: rgb(45 191 169 / 0.16); --accent-softer: rgb(45 191 169 / 0.08); --accent-text: #5fd6c3; }
+.dark[data-accent="rose"]     { --accent: #f2667e; --accent-hover: #f57d92; --accent-soft: rgb(242 102 126 / 0.16); --accent-softer: rgb(242 102 126 / 0.08); --accent-text: #f78ea0; }
+.dark[data-accent="amber"]    { --accent: #f2a03d; --accent-hover: #f5b15e; --accent-soft: rgb(242 160 61 / 0.16); --accent-softer: rgb(242 160 61 / 0.08); --accent-text: #f6b768; }
+.dark[data-accent="graphite"] { --accent: #b4b4be; --accent-hover: #c6c6ce; --accent-soft: rgb(180 180 190 / 0.14); --accent-softer: rgb(180 180 190 / 0.07); --accent-text: #c9c9d1; }
+
+@theme inline {
+  --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --color-bg: var(--bg);
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--text);
+  --color-ink-2: var(--text-2);
+  --color-ink-3: var(--text-3);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-softer: var(--accent-softer);
+  --color-accent-text: var(--accent-text);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+  --shadow-card: var(--shadow);
+  --shadow-pop: var(--shadow-lg);
+}
+
+/* ------------------------------------------------------------------ */
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+input,
+textarea,
+[contenteditable="true"] {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+button {
+  cursor: default;
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+input:focus-visible,
+textarea:focus-visible {
+  outline: none;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* dezente Scrollleisten */
+.scroll-area {
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.scroll-area::-webkit-scrollbar {
+  width: 10px;
+}
+.scroll-area::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 10px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+textarea {
+  field-sizing: content;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

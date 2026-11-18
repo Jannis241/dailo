@@ -1,0 +1,22 @@
+# Abhängigkeiten & Build
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+*.tsbuildinfo
+
+# Testausgaben (README-Screenshots liegen in docs/screenshots und werden versioniert)
+/screenshots/
+/test-results/
+
+# System & Editor
+.DS_Store
+.vscode/
+.idea/
+*.log
+
+# Niemals echte Daten oder Sicherungen einchecken
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+!src-tauri/fixtures/*.sql

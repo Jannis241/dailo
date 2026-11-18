@@ -1,0 +1,462 @@
+// UI-Test: startet die gebaute Oberfläche (mit In-Memory-Backend) in WebKit –
+// der Engine des macOS-Fensters – klickt alle Kernabläufe durch und erstellt Screenshots.
+//   npm run build && npm run test:e2e
+import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { webkit } from "playwright";
+
+const PORT = 4179;
+const APP_URL = `http://localhost:${PORT}/`;
+const SHOTS = new URL("../screenshots/", import.meta.url).pathname;
+mkdirSync(SHOTS, { recursive: true });
+
+const server = spawn("npx", ["vite", "preview", "--port", String(PORT), "--strictPort"], { stdio: "pipe" });
+await new Promise((res, rej) => {
+  server.stdout.on("data", (d) => String(d).includes(String(PORT)) && res());
+  server.on("exit", () => rej(new Error("preview-Server beendet")));
+  setTimeout(() => rej(new Error("preview-Server startet nicht")), 15000);
+});
+
+let failures = 0;
+let passed = 0;
+function check(cond, msg) {
+  if (cond) {
+    passed++;
+    console.log("  ✓", msg);
+  } else {
+    failures++;
+    console.log("  ✗", msg);
+  }
+}
+
+const browser = await webkit.launch();
+const ctx = await browser.newContext({ viewport: { width: 1120, height: 760 }, colorScheme: "light", deviceScaleFactor: 2 });
+await ctx.addInitScript(() => {
+  window.__DAILO_TODAY__ = sessionStorage.getItem("fakeToday") || "2026-11-18";
+});
+const page = await ctx.newPage();
+const errors = [];
+page.on("pageerror", (e) => errors.push(String(e)));
+page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+
+const shot = (name) => page.screenshot({ path: `${SHOTS}${name}.png` });
+const wait = (ms) => page.waitForTimeout(ms);
+const main = page.locator("main");
+const row = (title) => main.locator(`[data-task-title="${title}"]`);
+const nav = (label) => page.getByRole("navigation").getByRole("button", { name: label });
+async function addTask(placeholder, title) {
+  const input = main.getByPlaceholder(placeholder);
+  await input.fill(title);
+  await input.press("Enter");
+  await wait(120);
+}
+
+try {
+  await page.goto(APP_URL);
+  await page.evaluate(() => {
+    localStorage.clear();
+    window.__dailoReset?.();
+  });
+  await page.reload();
+  await page.getByRole("heading", { name: "18. November" }).waitFor();
+
+  console.log("Daily Aufgaben");
+  await nav("Daily Aufgaben").click();
+  for (const t of ["Supplemente nehmen", "Sport machen", "Lesen"]) await addTask("Neue Daily Aufgabe, z. B. „Supplemente nehmen“", t);
+  check((await main.getByRole("switch").count()) === 3, "3 Daily-Vorlagen angelegt");
+  // Vorlage „Lesen“: Unteraufgabe + Kategorie
+  await main.getByText("Lesen", { exact: true }).click();
+  await main.getByPlaceholder("Unteraufgabe hinzufügen").fill("20 Seiten");
+  await main.getByPlaceholder("Unteraufgabe hinzufügen").press("Enter");
+  await main.getByRole("button", { name: "Privat" }).click();
+  await wait(250);
+  await shot("05-daily-light");
+
+  console.log("Heute");
+  await nav("Heute").click();
+  await wait(250);
+  for (const t of ["Supplemente nehmen", "Sport machen", "Lesen"]) check(await row(t).isVisible(), `Daily-Instanz „${t}“ heute vorhanden`);
+  check(!(await row("Lesen").locator("text=20 Seiten").count()), "Unteraufgabe der Vorlage gilt erst ab morgen (heutige Instanz unverändert)");
+
+  await page.getByRole("button", { name: "Kategorie für neue Aufgabe" }).click();
+  await page.getByRole("dialog").getByText("Schule").click();
+  await addTask("Neue Aufgabe für heute", "Mathe lernen");
+  await page.getByRole("button", { name: "Kategorie für neue Aufgabe" }).click();
+  await page.getByRole("dialog").getByText("Keine Kategorie").click();
+  await addTask("Neue Aufgabe für heute", "Einkaufen");
+  await addTask("Neue Aufgabe für heute", "Bewerbung schreiben");
+  check(await row("Mathe lernen").getByText("Schule").isVisible(), "Kategorie beim Erstellen gesetzt");
+  {
+    const o = await main.locator("[data-task-title]").evaluateAll((els) => els.map((e) => e.getAttribute("data-task-title")));
+    check(o.join("|") === "Mathe lernen|Einkaufen|Bewerbung schreiben|Supplemente nehmen|Sport machen|Lesen", `Daily Aufgaben stehen unten: ${o.join(", ")}`);
+  }
+
+  // Aufklappen, Notizen, Unteraufgaben
+  await row("Mathe lernen").getByText("Mathe lernen", { exact: true }).click();
+  await wait(300);
+  await main.getByLabel("Notizen").fill("Besonders auf die quadratischen Funktionen achten.");
+  const sub = main.getByPlaceholder("Unteraufgabe hinzufügen");
+  for (const s of ["Kapitel 4 wiederholen", "Aufgaben 1–10 bearbeiten", "Formeln auswendig lernen", "Alte Klausur durchgehen"]) {
+    await sub.fill(s);
+    await sub.press("Enter");
+    await wait(80);
+  }
+  await main.getByRole("checkbox", { name: "„Kapitel 4 wiederholen“ erledigt" }).click();
+  await wait(300);
+  check((await main.getByText("1/4").count()) === 1, "Fortschritt der Unteraufgaben 1/4");
+  await shot("01-heute-aufgeklappt-light");
+  // Schwierigkeit & Dauer
+  await main.getByRole("radio", { name: "Schwierigkeit 7" }).click();
+  await main.getByRole("button", { name: "45 min" }).click();
+  await wait(250);
+  await shot("01b-aufwand-light");
+  await main.getByRole("button", { name: "Zuklappen", exact: true }).first().click();
+  await wait(250);
+  check(await row("Mathe lernen").getByText("45 min").isVisible(), "Dauer wird in der Zeile angezeigt");
+  check(await row("Mathe lernen").getByTitle(/Schwierigkeit 7 von 10/).isVisible(), "Schwierigkeit wird in der Zeile angezeigt");
+  // zweite Aufgabe: kurz und leicht
+  await row("Einkaufen").getByText("Einkaufen", { exact: true }).click();
+  await wait(250);
+  await main.getByRole("radio", { name: "Schwierigkeit 2" }).click();
+  await main.getByLabel("Eigene Dauer in Minuten").fill("20");
+  await main.getByLabel("Eigene Dauer in Minuten").press("Enter");
+  await wait(200);
+  await main.getByRole("button", { name: "Zuklappen", exact: true }).first().click();
+  await wait(250);
+  check(await row("Einkaufen").getByText("20 min").isVisible(), "Eigene Dauer gespeichert");
+  check(await main.getByText("≈ 1 h 5 min+").isVisible(), "Geschätzte Gesamtzeit in der Listenzeile");
+  // Sortieren
+  const order = async () => main.locator("[data-task-title]").evaluateAll((els) => els.map((e) => e.getAttribute("data-task-title")));
+  await main.getByRole("button", { name: /^Sortierung:/ }).click();
+  await page.getByRole("dialog").getByText("Kürzeste zuerst").click();
+  await wait(300);
+  let o = await order();
+  check(o.indexOf("Einkaufen") < o.indexOf("Mathe lernen") && o.indexOf("Mathe lernen") < o.indexOf("Bewerbung schreiben"), `Kürzeste zuerst: ${o.join(", ")}`);
+  await main.getByRole("button", { name: /^Sortierung:/ }).click();
+  await page.getByRole("dialog").getByText("Schwerste zuerst").click();
+  await wait(300);
+  o = await order();
+  check(o[0] === "Mathe lernen", `Schwerste zuerst beginnt mit „Mathe lernen“`);
+  await shot("01c-sortiert-light");
+  await main.getByRole("button", { name: /^Sortierung:/ }).click();
+  await page.getByRole("dialog").getByText("Manuell (eigene Reihenfolge)").click();
+  await wait(300);
+  o = await order();
+  check(o.indexOf("Mathe lernen") < o.indexOf("Einkaufen"), "Zurück zur manuellen Reihenfolge");
+  await wait(300);
+  check(!(await main.getByText("Besonders auf die quadratischen").isVisible()), "Notizen nur im aufgeklappten Zustand sichtbar");
+
+  // Abhaken
+  await main.getByRole("checkbox", { name: /„Supplemente nehmen“ als erledigt/ }).click();
+  await wait(800);
+  check(await main.getByRole("button", { name: /Erledigt/ }).isVisible(), "Erledigt-Bereich erscheint");
+  check(await page.getByText("1 / 6").isVisible(), "Tagesfortschritt 1 / 6");
+  await shot("02-heute-light");
+
+  console.log("Verschieben");
+  await row("Einkaufen").hover();
+  await row("Einkaufen").getByRole("button", { name: "Aktionen", exact: true }).click();
+  await page.getByRole("dialog").getByText("Auf morgen").click();
+  await wait(400);
+  check(!(await row("Einkaufen").count()), "„Einkaufen“ ist aus heute verschwunden");
+  check(await page.getByText("Verschoben auf morgen").isVisible(), "Rückmeldung nach dem Verschieben");
+
+  // Daily Aufgaben können nicht verschoben werden: Menü bietet es nicht an
+  await row("Sport machen").hover();
+  await row("Sport machen").getByRole("button", { name: "Aktionen", exact: true }).click();
+  check(!(await page.getByRole("dialog").getByText("Auf morgen").count()), "Daily Aufgaben haben keine Verschieben-Option");
+  await page.keyboard.press("Escape");
+
+  console.log("Wochenübersicht");
+  await nav("Wochenübersicht").click();
+  await wait(300);
+  await main.getByRole("button", { name: /^Do 19\./ }).click();
+  await wait(300);
+  check(await row("Einkaufen").isVisible(), "„Einkaufen“ erscheint am Donnerstag");
+  check((await main.getByTestId("daily-previews").getByTitle(/Daily Aufgabe/).count()) === 3, "Vorschau der 3 Daily Aufgaben für zukünftigen Tag");
+  {
+    const taskY = (await row("Einkaufen").boundingBox()).y;
+    const previewY = (await main.getByTestId("daily-previews").boundingBox()).y;
+    check(taskY < previewY, "Tagesspezifische Aufgaben stehen über der Daily-Vorschau");
+  }
+  await addTask("Neue Aufgabe für diesen Tag", "Zahnarzt anrufen");
+  await shot("03-woche-light");
+
+  // Drag & Drop: „Zahnarzt anrufen“ auf Samstag
+  const src = row("Zahnarzt anrufen");
+  const target = main.getByRole("button", { name: /^Sa 21\./ });
+  const sb = await src.boundingBox();
+  const tb = await target.boundingBox();
+  await page.mouse.move(sb.x + 60, sb.y + sb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(sb.x + 80, sb.y + sb.height / 2 - 20, { steps: 5 });
+  await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2, { steps: 12 });
+  await wait(150);
+  await shot("04-drag-light");
+  await page.mouse.up();
+  await wait(400);
+  check(!(await row("Zahnarzt anrufen").count()), "Drag & Drop: vom Donnerstag entfernt");
+  await target.click();
+  await wait(300);
+  check(await row("Zahnarzt anrufen").isVisible(), "Drag & Drop: am Samstag vorhanden");
+
+  // Tastatur ← →
+  await page.locator("body").click({ position: { x: 600, y: 700 } });
+  await page.keyboard.press("ArrowLeft");
+  await wait(250);
+  check(await main.getByRole("heading", { name: /Freitag, 20\. November/ }).isVisible(), "Pfeiltaste wechselt den Tag");
+
+  console.log("Allgemeine Aufgaben");
+  await nav("Allgemein").click();
+  await wait(250);
+  await addTask("Neue allgemeine Aufgabe", "Fahrrad reparieren");
+  await addTask("Neue allgemeine Aufgabe", "Neues Buch kaufen");
+  await addTask("Neue allgemeine Aufgabe", "Dokumente sortieren");
+  await row("Fahrrad reparieren").getByText("Fahrrad reparieren", { exact: true }).click();
+  await wait(250);
+  await main.getByPlaceholder("Unteraufgabe hinzufügen").fill("Flickzeug kaufen");
+  await main.getByPlaceholder("Unteraufgabe hinzufügen").press("Enter");
+  await wait(150);
+  await row("Fahrrad reparieren").getByRole("button", { name: "Aktionen", exact: true }).click();
+  await page.getByRole("dialog").getByText("Anderer Tag …").click();
+  await page.getByRole("dialog").getByRole("button", { name: "20", exact: true }).click();
+  await wait(400);
+  check(await row("Fahrrad reparieren").isVisible(), "Original bleibt nach dem Kopieren erhalten");
+  check(await row("Fahrrad reparieren").getByText(/eingeplant: Fr 20\.11\./).isVisible(), "Hinweis „eingeplant“ am Original");
+
+  // Drag & Drop in die Tagesleiste = Kopie
+  const g = row("Neues Buch kaufen");
+  const gb = await g.boundingBox();
+  const cell = main.getByRole("button", { name: /^Do 19\./ });
+  const cb = await cell.boundingBox();
+  await page.mouse.move(gb.x + 60, gb.y + gb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(gb.x + 70, gb.y + 10, { steps: 4 });
+  await page.mouse.move(cb.x + cb.width / 2, cb.y + cb.height / 2, { steps: 12 });
+  await wait(120);
+  await page.mouse.up();
+  await wait(400);
+  check(await row("Neues Buch kaufen").isVisible(), "Drag & Drop kopiert (Original bleibt)");
+  await shot("06-allgemein-light");
+
+  // Kopie unabhängig: am Freitag erledigen
+  await nav("Wochenübersicht").click();
+  await wait(250);
+  await main.getByRole("button", { name: /^Fr 20\./ }).click();
+  await wait(300);
+  check(await row("Fahrrad reparieren").getByText("0/1").isVisible(), "Kopie enthält Unteraufgaben (unerledigt)");
+  await main.getByRole("checkbox", { name: /„Fahrrad reparieren“ als erledigt/ }).click();
+  await wait(700);
+  if (process.env.DEBUG_HANG) {
+    const alive = await Promise.race([page.evaluate(() => "ok"), new Promise((r) => setTimeout(() => r("HÄNGT"), 3000))]);
+    console.log("    Seite reagiert:", alive);
+    await shot("zz-debug");
+  }
+  await nav("Allgemein").click();
+  await wait(250);
+  check(!(await main.getByRole("button", { name: /Erledigt/ }).count()), "Original bleibt unerledigt, wenn die Kopie erledigt wird");
+
+  console.log("Löschen + Rückgängig");
+  await row("Dokumente sortieren").hover();
+  await row("Dokumente sortieren").getByRole("button", { name: "Aktionen", exact: true }).click();
+  await page.getByRole("dialog").getByText("Löschen").click();
+  await wait(300);
+  check(!(await row("Dokumente sortieren").count()), "Aufgabe gelöscht");
+  await page.getByRole("button", { name: "Rückgängig" }).last().click();
+  await wait(300);
+  check(await row("Dokumente sortieren").isVisible(), "Rückgängig stellt die Aufgabe wieder her");
+
+  console.log("Kategorien");
+  await nav("Einstellungen").click();
+  await wait(250);
+  await main.getByPlaceholder("Neue Kategorie").fill("Uni");
+  await main.getByPlaceholder("Neue Kategorie").press("Enter");
+  await wait(200);
+  check(await main.locator('input[value="Uni"]').count() === 1, "Kategorie angelegt");
+  await main.getByRole("button", { name: "Kategorie „Schule“ löschen" }).click();
+  await wait(300);
+  check(await page.getByText(/1 Aufgabe verwendet diese Kategorie/).isVisible(), "Löschdialog nennt betroffene Aufgaben");
+  await page.getByRole("radio", { name: /Zu „Projekte“ verschieben/ }).click();
+  await page.getByRole("button", { name: "Kategorie löschen" }).click();
+  await wait(300);
+  await shot("07-einstellungen-light");
+  await nav("Heute").click();
+  await wait(250);
+  check(await row("Mathe lernen").getByText("Projekte").isVisible(), "Aufgabe wurde der Ersatzkategorie zugeordnet");
+
+  console.log("Dark Mode");
+  await nav("Einstellungen").click();
+  await main.getByRole("radio", { name: "Dunkel" }).click();
+  await wait(300);
+  check(await page.evaluate(() => document.documentElement.classList.contains("dark")), "Dark Mode aktiv");
+  await shot("12-einstellungen-dark");
+  await nav("Heute").click();
+  await wait(300);
+  await row("Mathe lernen").getByText("Mathe lernen", { exact: true }).click();
+  await wait(350);
+  await shot("10-heute-dark");
+  await nav("Wochenübersicht").click();
+  await wait(300);
+  await main.getByRole("button", { name: /^Do 19\./ }).click();
+  await wait(300);
+  await shot("11-woche-dark");
+  await nav("Daily Aufgaben").click();
+  await wait(300);
+  await shot("13-daily-dark");
+  await nav("Allgemein").click();
+  await wait(300);
+  await shot("14-allgemein-dark");
+
+  console.log("Neu laden (Persistenz der Einstellungen)");
+  await page.reload();
+  await page.getByRole("heading", { name: "18. November" }).waitFor();
+  check(await page.evaluate(() => document.documentElement.classList.contains("dark")), "Dark Mode bleibt nach Neustart");
+  check((await row("Sport machen").count()) === 1, "Keine doppelten Daily Aufgaben nach Neustart");
+
+  console.log("Tageswechsel");
+  await page.evaluate(() => sessionStorage.setItem("fakeToday", "2026-11-19"));
+  await page.evaluate(() => (window.__DAILO_TODAY__ = "2026-11-19"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.getByRole("heading", { name: "19. November" }).waitFor({ timeout: 3000 });
+  check(true, "Ansicht springt nach Tageswechsel auf den neuen Tag");
+  check((await row("Sport machen").count()) === 1, "Neue Daily-Instanz für den neuen Tag");
+  check(await main.getByText("Offen von früheren Tagen").isVisible(), "Unerledigte Aufgaben von gestern werden angeboten");
+  await main.getByText("Offen von früheren Tagen").click();
+  await wait(300);
+  check(!(await main.getByText("Sport machen").count() > 1), "Verpasste Daily Aufgaben werden nicht nachgeholt");
+  await shot("15-tageswechsel-dark");
+  await nav("Wochenübersicht").click();
+  await wait(250);
+  await main.getByRole("button", { name: "Vorherige 7 Tage" }).click();
+  await wait(200);
+  await main.getByRole("button", { name: /^Mi 18\./ }).click();
+  await wait(300);
+  check((await row("Supplemente nehmen").count()) === 1, "Erledigte Daily Aufgabe von gestern bleibt");
+  check(!(await row("Lesen").count()), "Unerledigte Daily Aufgabe von gestern wurde entfernt");
+
+  console.log("Schmales Fenster");
+  await page.setViewportSize({ width: 780, height: 620 });
+  await nav("Heute").click();
+  await wait(350);
+  await shot("16-schmal-dark");
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth || document.getElementById("main-scroll").scrollWidth > document.getElementById("main-scroll").clientWidth);
+  check(!overflow, "Kein horizontales Scrollen bei schmalem Fenster");
+  await main.getByRole("radio").count();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await nav("Einstellungen").click();
+  await main.getByRole("radio", { name: "Hell" }).click();
+  await wait(200);
+  await nav("Wochenübersicht").click();
+  await wait(300);
+  await shot("17-schmal-woche-light");
+
+  console.log("Statistik (mit 4 Monaten Demo-Verlauf)");
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.evaluate(() => {
+    sessionStorage.setItem("fakeToday", "2026-11-18");
+    localStorage.clear();
+    window.__dailoReset();
+    window.__DAILO_TODAY__ = "2026-11-18";
+    window.__dailoSeedDemo(125);
+  });
+  await page.reload();
+  await page.getByRole("heading", { name: "18. November" }).waitFor();
+  await nav("Statistik").click();
+  await page.getByText("Aktuelle Serie").first().waitFor();
+  await wait(500);
+  await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 900));
+  await wait(300);
+  await shot("21-stats-light-2");
+  await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 1900));
+  await wait(300);
+  await shot("22-stats-light-3");
+  await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 99999));
+  await wait(300);
+  await shot("23-stats-light-4");
+  // Fakt des Tages
+  check(await main.getByText("Fakt des Tages").isVisible(), "Fakt des Tages wird angezeigt");
+  const factTitle = async () => main.getByTestId("fact-title").first().textContent();
+  const f1 = await factTitle();
+  await main.getByRole("button", { name: "Neuer Fakt" }).click();
+  await wait(400);
+  const f2 = await factTitle();
+  check(f1 && f2 && f1 !== f2, `„Neuer Fakt“ zeigt einen anderen Fakt (${f1} → ${f2})`);
+  await page.reload();
+  await nav("Statistik").click();
+  await page.getByText("Aktuelle Serie").first().waitFor();
+  await wait(400);
+  check((await factTitle()) === f1, "Fakt des Tages bleibt am selben Tag gleich");
+  await main.getByRole("button", { name: "Alle Erkenntnisse anzeigen" }).click();
+  await wait(500);
+  const count = await main.getByTestId("all-insights").locator("li").count();
+  check(count >= 25, `Alle Erkenntnisse: ${count} Einträge`);
+  check((await main.getByTestId("all-insights").locator("h3").count()) >= 7, "Erkenntnisse nach Themen gruppiert");
+  await main.getByTestId("all-insights").scrollIntoViewIfNeeded();
+  await shot("19-erkenntnisse-light");
+  await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 900));
+  await wait(200);
+  await shot("19b-erkenntnisse-light");
+  await main.getByRole("button", { name: "Weniger anzeigen" }).click();
+  await wait(300);
+  await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 0));
+  await wait(200);
+  await shot("20-stats-light");
+  for (const h of ["Verlauf", "Aktivitätskalender", "Wochentage", "Tageszeit", "Was auf dich zukommt", "Kategorien", "Daily Aufgaben"])
+    check(await main.getByRole("heading", { name: h, exact: true }).isVisible(), `Statistik-Abschnitt „${h}“`);
+  const streakVal = await main.getByText("Aktuelle Serie").first().locator("..").locator("span").first().textContent();
+  check(Number(streakVal) >= 0, `Serie wird angezeigt (${streakVal})`);
+  for (const r of ["7 Tage", "3 Monate", "1 Jahr", "Gesamt"]) {
+    await main.getByRole("radio", { name: r }).click();
+    await wait(300);
+  }
+  check(await main.getByText("pro Monat").isVisible(), "Gesamtzeitraum gruppiert nach Monaten");
+  // Tooltip beim Überfahren einer Säule
+  await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 700));
+  await main.getByRole("radio", { name: "30 Tage" }).click();
+  await wait(300);
+  const bar = main.locator('svg[aria-label^="Erledigte und offen"] rect[role="img"]').nth(20);
+  await bar.hover();
+  await wait(200);
+  check(await main.getByText(/Quote: \d+ %/).first().isVisible(), "Tooltip mit Quote beim Überfahren");
+  await shot("24-stats-tooltip");
+
+  await nav("Einstellungen").click();
+  await main.getByRole("radio", { name: "Dunkel" }).click();
+  await nav("Statistik").click();
+  await page.getByText("Aktuelle Serie").first().waitFor();
+  await wait(500);
+  await shot("25-stats-dark");
+  await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 1000));
+  await wait(300);
+  await shot("26-stats-dark-2");
+
+  console.log("Datenschutz & Speicherplatz");
+  await nav("Einstellungen").click();
+  await wait(300);
+  await main.getByRole("radio", { name: "3 Monate" }).click();
+  await wait(300);
+  check(await page.getByText(/Einträge.*werden sofort und endgültig gelöscht/).isVisible(), "Aufbewahrung zeigt vorher an, was gelöscht wird");
+  await page.getByRole("button", { name: "Löschen und übernehmen" }).click();
+  await wait(400);
+  check(await page.getByText(/alte Einträge gelöscht/).isVisible(), "Alte Einträge wurden gelöscht");
+  await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 1200));
+  await wait(200);
+  await shot("27-datenschutz-dark");
+  await main.getByRole("button", { name: "Alle löschen" }).click();
+  await wait(200);
+  check(await page.getByRole("alertdialog").getByText("Alle Sicherungen löschen?").isVisible(), "Sicherheitsabfrage vor dem Löschen aller Sicherungen");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Abbrechen" }).click();
+
+  check(errors.length === 0, `Keine JavaScript-Fehler (${errors.length})`);
+  errors.forEach((e) => console.log("    ", e));
+} catch (e) {
+  failures++;
+  console.error("ABBRUCH:", e);
+  await shot("zz-fehler").catch(() => {});
+} finally {
+  await browser.close();
+  server.kill();
+}
+
+console.log(`\n${passed} bestanden, ${failures} fehlgeschlagen`);
+process.exit(failures ? 1 : 0);

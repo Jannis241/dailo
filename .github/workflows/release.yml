@@ -1,0 +1,45 @@
+name: Release
+
+# Startet, sobald ein Versions-Tag wie v1.0.1 gepusht wird
+# (oder manuell unter Actions → Release → Run workflow).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - run: npm ci
+      - name: Universal-App bauen und Release-Entwurf anlegen
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Dailo ${{ github.ref_name }}
+          releaseDraft: true
+          args: --target universal-apple-darwin
+          releaseBody: |
+            **Download:** `Dailo_…_universal.dmg` (Apple-Chip und Intel, ab macOS 11)
+
+            1. DMG öffnen und Dailo in den Ordner **Programme** ziehen.
+            2. Beim ersten Start: **Systemeinstellungen → Datenschutz & Sicherheit → Dennoch öffnen**.
+               Meldet macOS „beschädigt“: `xattr -dr com.apple.quarantine /Applications/Dailo.app` im Terminal ausführen.
+
+            Alle Daten bleiben lokal auf deinem Mac.

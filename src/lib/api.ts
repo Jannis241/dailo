@@ -1,0 +1,94 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  BackupInfo, InsightData, Stats, Category, DataInfo, DaySummary, InitInfo, Subtask, Task, Template, TemplateSubtask,
+} from "./types";
+
+export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+let mockCall: ((cmd: string, args: Record<string, unknown>) => Promise<unknown>) | null = null;
+
+async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  if (isTauri) return invoke<T>(cmd, args);
+  // Browser-Vorschau (Entwicklung/UI-Tests): In-Memory-Backend
+  if (!mockCall) mockCall = (await import("./mock")).mockInvoke;
+  return mockCall(cmd, args) as Promise<T>;
+}
+
+export const api = {
+  appInit: () => call<InitInfo>("app_init"),
+  ensureToday: () => call<string>("ensure_today"),
+
+  listDay: (date: string) => call<Task[]>("list_day", { date }),
+  listGeneral: () => call<Task[]>("list_general"),
+  listOverdue: (today: string) => call<Task[]>("list_overdue", { today }),
+  daySummaries: (from: string, to: string) => call<DaySummary[]>("day_summaries", { from, to }),
+
+  createTask: (title: string, date: string | null, categoryId: number | null) =>
+    call<Task>("create_task", { title, date, categoryId }),
+  updateTaskTitle: (id: number, title: string) => call<void>("update_task_title", { id, title }),
+  updateTaskNotes: (id: number, notes: string) => call<void>("update_task_notes", { id, notes }),
+  setTaskCategory: (id: number, categoryId: number | null) => call<void>("set_task_category", { id, categoryId }),
+  setTaskDone: (id: number, done: boolean) => call<void>("set_task_done", { id, done }),
+  setTaskDifficulty: (id: number, difficulty: number | null) => call<void>("set_task_difficulty", { id, difficulty }),
+  setTaskDuration: (id: number, durationMin: number | null) => call<void>("set_task_duration", { id, durationMin }),
+  deleteTask: (id: number) => call<void>("delete_task", { id }),
+  restoreTask: (id: number) => call<void>("restore_task", { id }),
+  /** Verschiebt dieselbe Aufgabe (keine Kopie). `null` = in die allgemeinen Aufgaben. */
+  moveTask: (id: number, date: string | null) => call<Task>("move_task", { id, date }),
+  /** Erzeugt eine unabhängige Kopie auf dem Tag. */
+  copyTaskToDay: (id: number, date: string) => call<Task>("copy_task_to_day", { id, date }),
+  reorderTasks: (ids: number[]) => call<void>("reorder_tasks", { ids }),
+
+  addSubtask: (taskId: number, title: string) => call<Subtask>("add_subtask", { taskId, title }),
+  updateSubtaskTitle: (id: number, title: string) => call<void>("update_subtask_title", { id, title }),
+  setSubtaskDone: (id: number, done: boolean) => call<void>("set_subtask_done", { id, done }),
+  deleteSubtask: (id: number) => call<void>("delete_subtask", { id }),
+  reorderSubtasks: (taskId: number, ids: number[]) => call<void>("reorder_subtasks", { taskId, ids }),
+
+  listTemplates: () => call<Template[]>("list_templates"),
+  createTemplate: (title: string, categoryId: number | null) => call<Template>("create_template", { title, categoryId }),
+  updateTemplateTitle: (id: number, title: string) => call<void>("update_template_title", { id, title }),
+  updateTemplateNotes: (id: number, notes: string) => call<void>("update_template_notes", { id, notes }),
+  setTemplateCategory: (id: number, categoryId: number | null) => call<void>("set_template_category", { id, categoryId }),
+  setTemplateActive: (id: number, active: boolean) => call<void>("set_template_active", { id, active }),
+  setTemplateDifficulty: (id: number, difficulty: number | null) =>
+    call<void>("set_template_difficulty", { id, difficulty }),
+  setTemplateDuration: (id: number, durationMin: number | null) =>
+    call<void>("set_template_duration", { id, durationMin }),
+  deleteTemplate: (id: number) => call<void>("delete_template", { id }),
+  reorderTemplates: (ids: number[]) => call<void>("reorder_templates", { ids }),
+  addTemplateSubtask: (templateId: number, title: string) =>
+    call<TemplateSubtask>("add_template_subtask", { templateId, title }),
+  updateTemplateSubtask: (id: number, title: string) => call<void>("update_template_subtask", { id, title }),
+  deleteTemplateSubtask: (id: number) => call<void>("delete_template_subtask", { id }),
+  reorderTemplateSubtasks: (templateId: number, ids: number[]) =>
+    call<void>("reorder_template_subtasks", { templateId, ids }),
+
+  listCategories: () => call<Category[]>("list_categories"),
+  createCategory: (name: string, color: string) => call<Category>("create_category", { name, color }),
+  updateCategory: (id: number, name: string, color: string) => call<void>("update_category", { id, name, color }),
+  categoryUsage: (id: number) => call<number>("category_usage", { id }),
+  deleteCategory: (id: number, reassignTo: number | null) => call<void>("delete_category", { id, reassignTo }),
+  reorderCategories: (ids: number[]) => call<void>("reorder_categories", { ids }),
+
+  setSetting: (key: string, value: string) => call<void>("set_setting", { key, value }),
+
+  getStats: (from: string | null) => call<Stats>("get_stats", { from }),
+  getInsightData: () => call<InsightData>("get_insight_data"),
+  retentionPreview: (days: number) => call<number>("retention_preview", { days }),
+  setHistoryRetention: (value: string) => call<number>("set_history_retention", { value }),
+  setBackupKeep: (value: string) => call<void>("set_backup_keep", { value }),
+  deleteAllBackups: () => call<number>("delete_all_backups"),
+
+  dataInfo: () => call<DataInfo>("data_info"),
+  listBackups: () => call<BackupInfo[]>("list_backups"),
+  exportBackup: (path: string) => call<void>("export_backup", { path }),
+  restoreBackup: (path: string) => call<string>("restore_backup", { path }),
+  revealInFinder: (backups: boolean) => call<void>("reveal_in_finder", { backups }),
+};
+
+export function errorMessage(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return "Unbekannter Fehler";
+}
