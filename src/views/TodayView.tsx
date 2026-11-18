@@ -5,7 +5,7 @@ import { DragBoard } from "../components/DragBoard";
 import { Page, ViewHeader } from "../components/Layout";
 import { ProgressRing } from "../components/ProgressRing";
 import { TaskItem } from "../components/TaskItem";
-import { skipTasks } from "../lib/actions";
+import { skipTasks, undoMove } from "../lib/actions";
 import { api } from "../lib/api";
 import { formatLong } from "../lib/dates";
 import { mutate, useLive, useStore } from "../lib/store";
@@ -82,7 +82,7 @@ function Overdue({ today }: { today: string }) {
   if (!overdue?.length) return null;
 
   const moveAll = async () => {
-    const ids = overdue.map((t) => ({ id: t.id, date: t.date }));
+    const ids = overdue.map((t) => ({ ...t }));
     await mutate(async () => {
       for (const t of ids) await api.moveTask(t.id, today);
     });
@@ -92,7 +92,7 @@ function Overdue({ today }: { today: string }) {
         label: "Rückgängig",
         run: () =>
           void mutate(async () => {
-            for (const t of ids) await api.moveTask(t.id, t.date);
+            for (const t of ids) await undoMove(t);
           }),
       },
     });

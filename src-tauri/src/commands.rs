@@ -188,6 +188,18 @@ pub fn move_task(state: State<AppState>, id: i64, date: Option<String>) -> AppRe
     state.with(|c| repo::move_task(c, id, date.as_deref(), &today))
 }
 
+/// „Rückgängig“ nach dem Verschieben (zählt nicht als neue Verschiebung).
+#[tauri::command]
+pub fn undo_move(state: State<AppState>, id: i64, date: Option<String>, position: i64) -> AppResult<Task> {
+    state.with(|c| repo::undo_move(c, id, date.as_deref(), position))
+}
+
+/// Holt eine verschobene Aufgabe als offene Aufgabe an ihren alten Tag zurück.
+#[tauri::command]
+pub fn restore_postponed(state: State<AppState>, id: i64, from_date: String) -> AppResult<Task> {
+    state.with(|c| repo::restore_postponed(c, id, &from_date))
+}
+
 /// Aufgaben, die von diesem Tag weg verschoben wurden.
 #[tauri::command]
 pub fn list_postponed(state: State<AppState>, date: String) -> AppResult<Vec<Postponed>> {
@@ -220,6 +232,12 @@ pub fn copy_task_to_day(state: State<AppState>, id: i64, date: String) -> AppRes
 #[tauri::command]
 pub fn reorder_tasks(state: State<AppState>, ids: Vec<i64>) -> AppResult<()> {
     state.with(|c| repo::reorder_tasks(c, &ids))
+}
+
+/// Übernimmt eine automatische Sortierung als eigene Reihenfolge (alle Listen).
+#[tauri::command]
+pub fn freeze_sort(state: State<AppState>, mode: String) -> AppResult<()> {
+    state.with(|c| repo::freeze_sort(c, &mode))
 }
 
 // --- Unteraufgaben ----------------------------------------------------------

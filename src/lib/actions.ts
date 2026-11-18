@@ -3,7 +3,7 @@ import { api } from "./api";
 import { formatRelativeInline } from "./dates";
 import { attempt, mutate, useStore } from "./store";
 import { SKIP_REASONS } from "./skip";
-import type { Task } from "./types";
+import type { Postponed, Task } from "./types";
 
 const toast = (...a: Parameters<ReturnType<typeof useStore.getState>["toast"]>) => useStore.getState().toast(...a);
 const today = () => useStore.getState().today;
@@ -24,12 +24,31 @@ export async function moveTask(task: Task, date: string | null) {
     return;
   }
   if (task.date === date) return;
-  const from = task.date;
   const moved = await mutate(() => api.moveTask(task.id, date));
   if (!moved) return;
   toast({
     message: date ? `Verschoben auf ${formatRelativeInline(date, today())}` : "In die allgemeinen Aufgaben verschoben",
-    action: { label: "Rückgängig", run: () => void mutate(() => api.moveTask(task.id, from)) },
+    action: { label: "Rückgängig", run: () => void mutate(() => undoMove(task)) },
+  });
+}
+
+/**
+ * Setzt eine Aufgabe an ihren Platz vor dem Verschieben zurück – ohne dass das
+ * Zurücksetzen selbst als Verschiebung zählt. War sie übersprungen, ist sie es wieder.
+ */
+export async function undoMove(task: Pick<Task, "id" | "date" | "position" | "skipped" | "skipReason">) {
+  await api.undoMove(task.id, task.date, task.position);
+  if (task.skipped) await api.skipTasks([task.id], task.skipReason);
+}
+
+/** „Zurückholen“: verschobene Aufgabe kommt als offene Aufgabe an ihren alten Tag zurück. */
+export async function restorePostponed(item: Postponed) {
+  const back = await mutate(() => api.restorePostponed(item.taskId, item.fromDate));
+  if (!back) return;
+  const target = item.currentDate;
+  toast({
+    message: `${quote(item.title)} ist zurück auf ${formatRelativeInline(item.fromDate, today())}`,
+    action: { label: "Rückgängig", run: () => void mutate(() => api.moveTask(item.taskId, target)) },
   });
 }
 

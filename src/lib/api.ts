@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  BackupInfo, InsightData, Stats, Category, DataInfo, DaySummary, InitInfo, DayNote, Postponed, SkipReason, Subtask, Task, Template, TemplateSubtask,
+  BackupInfo, InsightData, Stats, Category, DataInfo, DaySummary, InitInfo, DayNote, Postponed, SkipReason, SortMode, Subtask, Task, Template, TemplateSubtask,
 } from "./types";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -39,6 +39,8 @@ export const api = {
   restoreTask: (id: number) => call<void>("restore_task", { id }),
   /** Verschiebt dieselbe Aufgabe (keine Kopie). `null` = in die allgemeinen Aufgaben. */
   moveTask: (id: number, date: string | null) => call<Task>("move_task", { id, date }),
+  undoMove: (id: number, date: string | null, position: number) => call<Task>("undo_move", { id, date, position }),
+  restorePostponed: (id: number, fromDate: string) => call<Task>("restore_postponed", { id, fromDate }),
   /** Aufgaben, die von diesem Tag weg verschoben wurden */
   listPostponed: (date: string) => call<Postponed[]>("list_postponed", { date }),
   getDayNote: (date: string) => call<DayNote | null>("get_day_note", { date }),
@@ -47,6 +49,7 @@ export const api = {
   /** Erzeugt eine unabhängige Kopie auf dem Tag. */
   copyTaskToDay: (id: number, date: string) => call<Task>("copy_task_to_day", { id, date }),
   reorderTasks: (ids: number[]) => call<void>("reorder_tasks", { ids }),
+  freezeSort: (mode: SortMode) => call<void>("freeze_sort", { mode }),
 
   addSubtask: (taskId: number, title: string) => call<Subtask>("add_subtask", { taskId, title }),
   updateSubtaskTitle: (id: number, title: string) => call<void>("update_subtask_title", { id, title }),

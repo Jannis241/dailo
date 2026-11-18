@@ -27,7 +27,7 @@ Voraussetzung: macOS 11 (Big Sur) oder neuer – Apple-Chip (M1 und neuer) und I
 
 | Bereich | Wofür |
 |---|---|
-| **Heute** (⌘1) | Startansicht: alle Aufgaben des heutigen Tages, Fortschritt, unerledigte Aufgaben früherer Tage, Notiz zum Tag |
+| **Heute** (⌘1) | Startansicht: alle Aufgaben des heutigen Tages, Fortschritt, unerledigte Aufgaben früherer Tage, Notiz zum Tag. Die Zahl daneben zeigt, was heute noch offen ist – Erledigtes und Übersprungenes zählt nicht mit |
 | **Wochenübersicht** (⌘2) | Leiste mit 7 Tagen; ein Tag anklicken zeigt seine Aufgaben. Pfeile blättern 7 Tage weiter, das Kalendersymbol springt zu einem beliebigen Datum |
 | **Allgemein** (⌘3) | Aufgaben ohne festen Tag („Fahrrad reparieren“) |
 | **Daily Aufgaben** (⌘4) | Tägliche Routinen verwalten |
@@ -40,7 +40,7 @@ Voraussetzung: macOS 11 (Big Sur) oder neuer – Apple-Chip (M1 und neuer) und I
 - **Abhaken:** Kreis links anklicken. Erledigte Aufgaben wandern in den einklappbaren Bereich **Erledigt**.
 - **Aufklappen:** Aufgabe anklicken. Dort bearbeitest du Titel, **Notizen**, **Unteraufgaben** (eigene Haken, per Ziehen sortierbar, Klick auf den Text zum Umbenennen), **Aufwand** und **Kategorie**.
 - **Aufwand (optional):** Schwierigkeit 1–10 und geschätzte Dauer (Schnellwahl oder eigene Minuten). Erneutes Klicken auf den gewählten Wert entfernt ihn. Über jeder Liste steht die Summe der geschätzten Zeit.
-- **Sortieren:** Rechts über der Liste – *Manuell*, *Kürzeste/Längste zuerst*, *Leichteste/Schwerste zuerst*, *Nach Kategorie*. Aufgaben ohne Angabe stehen am Ende. Die Einstellung gilt für alle Listen; Ziehen zum Umsortieren nur bei „Manuell“.
+- **Sortieren:** Rechts über der Liste – *Manuell*, *Kürzeste/Längste zuerst*, *Leichteste/Schwerste zuerst*, *Nach Kategorie*. Aufgaben ohne Angabe stehen am Ende. Die Einstellung gilt für alle Listen. Ziehen geht auch bei einer automatischen Sortierung: Dann wird die gerade angezeigte Reihenfolge in allen Listen zu deiner eigenen, nur die gezogene Aufgabe wandert an ihren neuen Platz, und die Sortierung steht danach auf „Manuell“.
 - **Reihenfolge:** Aufgabe mit der Maus nach oben/unten ziehen.
 - **Menü `…`** (erscheint beim Darüberfahren): Verschieben, Überspringen, Löschen. Die Kategorie wählst du in der aufgeklappten Aufgabe.
 - **Löschen:** über das Menü. Unten erscheint **Rückgängig** – damit lässt sich jede gelöschte Aufgabe zurückholen.
@@ -64,7 +64,8 @@ Was du dir für einen Tag vorgenommen hast und dann auf später schiebst, hast d
 - Verschiebst du eine offene Aufgabe **von heute oder einem vergangenen Tag** weg (auf einen anderen Tag, mit *Auf heute* aus „Offen von früheren Tagen“ oder mit *Später erledigen* in die allgemeinen Aufgaben), bleibt am ursprünglichen Tag ein Eintrag im Bereich **Übersprungen**, z. B. „Einkaufen – Verschoben auf morgen“. Ein Klick darauf springt dorthin, wo die Aufgabe jetzt steht; ist sie dort erledigt, steht „dort erledigt“ dabei.
 - Am ursprünglichen Tag zählt sie als **nicht geschafft**, am neuen Tag ganz normal – erledigst du sie dort, zählt sie dort als erledigt.
 - **Umplanen in der Zukunft** (z. B. von nächstem Mittwoch auf Freitag) ist nur Planung und zählt nicht.
-- **Rückgängig** oder Zurückschieben auf den ursprünglichen Tag entfernt den Eintrag wieder. Wird eine Aufgabe mehrmals verschoben, zählt sie an jedem dieser Tage einzeln. Löschst du eine Aufgabe, verschwinden auch ihre Verschiebe-Einträge.
+- **Rückgängig machen:** direkt über **Rückgängig** in der Meldung – oder jederzeit später mit **Zurückholen** am Eintrag im Bereich „Übersprungen“. Die Aufgabe steht dann wieder offen am ursprünglichen Tag, und die Verschiebung zählt nicht mehr. Wurde sie danach noch weiterverschoben (z. B. Mo → Di → Do), fallen auch diese späteren Verschiebungen weg. Eine Aufgabe, die du am neuen Tag schon erledigt hast, bleibt dort (kein Zurückholen).
+- Auch Zurückschieben auf den ursprünglichen Tag entfernt den Eintrag. Wird eine Aufgabe mehrmals verschoben, zählt sie an jedem dieser Tage einzeln. Löschst du eine Aufgabe, verschwinden auch ihre Verschiebe-Einträge.
 - Der Fortschrittsring zeigt Verschobenes grau („1 verschoben“), genau wie Übersprungenes.
 - Verschiebungen vor Version 1.1 wurden nicht gespeichert und zählen daher nicht rückwirkend.
 

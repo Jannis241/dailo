@@ -4,7 +4,8 @@
  * Rust-Backend mit SQLite. Die Logik bildet die Rust-Seite vereinfacht nach.
  */
 import { addDays, localToday } from "./dates";
-import type { Category, DayStat, SkipGroup, SkipReason, Stats, Subtask, Task, Template, TemplateSubtask } from "./types";
+import { SORT_OPTIONS, sortTasks } from "./sort";
+import type { Category, DayStat, SkipGroup, SkipReason, SortMode, Stats, Subtask, Task, Template, TemplateSubtask } from "./types";
 
 interface Row extends Omit<Task, "subtasks" | "plannedDates" | "skipped" | "skipReason"> {
   deleted: boolean;
@@ -45,6 +46,16 @@ interface Db {
 }
 
 const KEY = "dailo-mock-db";
+
+/** Zurück an einen früheren Platz; dieser und alle späteren Verschiebe-Einträge entfallen. */
+function returnTask(r: Row, date: string | null, position: number | null) {
+  if (r.kind === "daily") fail("Daily Aufgaben bleiben an ihrem Tag und können nicht verschoben werden.");
+  const first = db.postponements.findIndex((p) => p.taskId === r.id && p.from === date);
+  if (first >= 0) db.postponements = db.postponements.filter((p, i) => !(p.taskId === r.id && i >= first));
+  r.position = position ?? insertPos(date);
+  r.date = date;
+  Object.assign(r, { skipped: false, skipReason: null, skippedAt: null });
+}
 
 function fresh(): Db {
   const cats: [string, string][] = [
@@ -292,8 +303,10 @@ const handlers: Record<string, (a: Args) => unknown> = {
     if (r.date !== date) {
       // von einem begonnenen Tag weg = dort nicht geschafft; zurück auf diesen Tag = Eintrag weg
       if (r.date && r.date <= today() && !r.done) {
-        db.postponements = db.postponements.filter((p) => !(p.taskId === id && p.from === r.date));
-        db.postponements.push({ taskId: id, from: r.date, to: date });
+        // wie ON CONFLICT … DO UPDATE: vorhandener Eintrag behält seinen Platz in der Reihenfolge
+        const existing = db.postponements.find((p) => p.taskId === id && p.from === r.date);
+        if (existing) existing.to = date;
+        else db.postponements.push({ taskId: id, from: r.date, to: date });
       }
       if (date) db.postponements = db.postponements.filter((p) => !(p.taskId === id && p.from === date));
       r.position = insertPos(date);
@@ -301,6 +314,30 @@ const handlers: Record<string, (a: Args) => unknown> = {
       Object.assign(r, { skipped: false, skipReason: null, skippedAt: null });
     }
     return view(r);
+  },
+  undo_move: ({ id, date, position }) => {
+    const r = row(id);
+    returnTask(r, date, position);
+    return view(r);
+  },
+  restore_postponed: ({ id, fromDate }) => {
+    const r = row(id);
+    if (!db.postponements.some((p) => p.taskId === id && p.from === fromDate)) fail("Diese Verschiebung gibt es nicht mehr.");
+    if (r.done) fail("Die Aufgabe ist schon erledigt – sie bleibt an dem Tag, an dem du sie geschafft hast.");
+    returnTask(r, fromDate, null);
+    return view(r);
+  },
+  freeze_sort: ({ mode }) => {
+    if (mode === "manual" || !SORT_OPTIONS.some((o) => o.key === mode)) fail("Unbekannte Sortierung.");
+    const lists = new Map<string | null, Row[]>();
+    for (const t of [...db.tasks].filter((t) => !t.deleted).sort((a, b) => (a.date ?? "").localeCompare(b.date ?? "") || a.position - b.position || a.id - b.id)) {
+      lists.set(t.date, [...(lists.get(t.date) ?? []), t]);
+    }
+    for (const list of lists.values()) {
+      const isOpen = (t: Row) => !t.done && !t.skipped;
+      const open = sortTasks(list.filter(isOpen) as unknown as Task[], mode as SortMode, db.categories) as unknown as Row[];
+      [...open, ...list.filter((t) => !isOpen(t))].forEach((t, i) => (t.position = i));
+    }
   },
   copy_task_to_day: ({ id, date }) => {
     const src = row(id);

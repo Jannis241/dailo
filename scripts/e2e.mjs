@@ -143,6 +143,31 @@ try {
   await wait(300);
   o = await order();
   check(o.indexOf("Mathe lernen") < o.indexOf("Einkaufen"), "Zurück zur manuellen Reihenfolge");
+  // Ziehen bei automatischer Sortierung: aktuelle Reihenfolge bleibt, Sortierung → Manuell
+  await main.getByRole("button", { name: /^Sortierung:/ }).click();
+  await page.getByRole("dialog").getByText("Kürzeste zuerst").click();
+  await wait(300);
+  const sorted = await order();
+  {
+    const sb = await row(sorted[2]).boundingBox();
+    const tb = await row(sorted[1]).boundingBox();
+    await page.mouse.move(sb.x + 60, sb.y + sb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(sb.x + 60, sb.y + sb.height / 2 - 10, { steps: 4 });
+    await page.mouse.move(tb.x + 60, tb.y + 4, { steps: 12 });
+    await wait(150);
+    await page.mouse.up();
+    await wait(500);
+  }
+  o = await order();
+  const expected = [sorted[0], sorted[2], sorted[1], ...sorted.slice(3)];
+  check(o.join("|") === expected.join("|"), `Ziehen trotz Sortierung: ${o.join(", ")}`);
+  check(o[0] === "Einkaufen", "Sortierte Reihenfolge bleibt erhalten (nicht die alte eigene)");
+  check(await main.getByRole("button", { name: "Sortierung: Manuell" }).isVisible(), "Sortierung springt beim Ziehen auf „Manuell“");
+  await page.reload();
+  await wait(600);
+  o = await order();
+  check(o.join("|") === expected.join("|"), "Übernommene Reihenfolge bleibt nach Neustart");
   await wait(300);
   check(!(await main.getByText("Besonders auf die quadratischen").isVisible()), "Notizen nur im aufgeklappten Zustand sichtbar");
 
@@ -165,6 +190,15 @@ try {
     "Verschobene Aufgabe erscheint heute unter „Übersprungen“",
   );
   check(await main.getByTestId("progress").getByText(/1 verschoben/).isVisible(), "Tagesfortschritt zählt Verschobenes als nicht geschafft");
+  // Zurückholen (auch nach Ablauf der Meldung) und das wieder rückgängig machen
+  await main.getByTestId("section-übersprungen").getByRole("button", { name: "Zurückholen" }).click();
+  await wait(400);
+  check(await row("Einkaufen").isVisible(), "„Zurückholen“ bringt die Aufgabe als offen zurück");
+  check(!(await main.getByTestId("section-übersprungen").count()), "… und sie zählt nicht mehr als verschoben");
+  check(!(await main.getByTestId("progress").getByText(/verschoben/).count()), "Tagesfortschritt ohne Verschobenes");
+  await page.locator("[aria-live]").getByRole("button", { name: "Rückgängig" }).last().click();
+  await wait(400);
+  check(!(await row("Einkaufen").count()) && (await main.locator('[data-postponed-title="Einkaufen"]').isVisible()), "Rückgängig verschiebt wieder auf morgen");
   await shot("02b-verschoben-light");
 
   // Daily Aufgaben können nicht verschoben werden: Menü bietet es nicht an
@@ -359,7 +393,7 @@ try {
   await main.getByTestId("day-note").locator("textarea").press("End");
   await main.getByTestId("day-note").locator("textarea").pressSequentially("\nWar entspannter als gedacht.");
   await main.getByRole("radio", { name: "Stimmung: Gut" }).click();
-  await wait(500);
+  await wait(1000); // automatisches Speichern abwarten (700 ms nach dem letzten Tippen)
   check((await main.getByRole("radio", { name: "Stimmung: Gut" }).getAttribute("aria-checked")) === "true", "Stimmung festgehalten");
   await shot("15d-tagesnotiz-dark");
   await page.reload();
@@ -390,11 +424,17 @@ try {
     check((await overdueRows.count()) === nOverdue - 1, "Rückgängig holt die übersprungenen Aufgaben zurück");
   }
   // Daily von heute bewusst auslassen
+  const todayCount = async () => {
+    const badge = nav("Heute").locator("span.tabular.relative");
+    return (await badge.count()) ? Number(await badge.textContent()) : 0;
+  };
+  const countBefore = await todayCount();
   await row("Sport machen").getByRole("button", { name: "Aktionen" }).click();
   check(!(await page.getByRole("dialog").getByText("Auf morgen").count()), "Daily: Überspringen ja, Verschieben nein");
   await page.getByRole("dialog").getByRole("button", { name: "Überspringen", exact: true }).click();
   await wait(400);
   check(await main.getByTestId("section-übersprungen").locator('[data-task-title="Sport machen"]').isVisible(), "Bereich „Übersprungen“ unter der Liste");
+  check((await todayCount()) === countBefore - 1, `Zähler bei „Heute“ zählt Übersprungenes nicht mit (${countBefore} → ${await todayCount()})`);
   check((await main.getByRole("checkbox", { name: /„Sport machen“ übersprungen/ }).getAttribute("data-skipped")) === "true", "Eigenes Symbol für übersprungen");
   check(await main.getByTestId("progress").getByText(/1 übersprungen/).isVisible(), "Tagesfortschritt nennt Übersprungenes");
   await shot("15b-uebersprungen-dark");

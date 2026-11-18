@@ -1,6 +1,6 @@
 import { useDndMonitor } from "@dnd-kit/core";
-import { SortableContext, arrayMove, verticalListSortingStrategy, type SortingStrategy } from "@dnd-kit/sortable";
-import { ArrowRight, ArrowUpDown, Check, ChevronDown, Inbox, Repeat, Timer } from "lucide-react";
+import { SortableContext, arrayMove, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { ArrowRight, ArrowUpDown, Check, ChevronDown, Inbox, Repeat, Timer, Undo2 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
@@ -8,6 +8,7 @@ import { SORT_OPTIONS, sortTasks } from "../lib/sort";
 import { formatMinutes } from "../lib/stats";
 import { attempt, useStore } from "../lib/store";
 import { formatRelativeInline } from "../lib/dates";
+import { restorePostponed } from "../lib/actions";
 import type { Postponed, Task, Template } from "../lib/types";
 import { CategoryLabel } from "./CategoryPicker";
 import { MenuLabel, Popover } from "./Popover";
@@ -34,21 +35,44 @@ export function TaskList({ tasks, context, previews = [], postponed = [], doneKe
   const skipped = tasks.filter((t) => t.skipped && !t.done);
   const sortMode = useStore((s) => s.sortMode);
   const categories = useStore((s) => s.categories);
+  const freeze = useStore((s) => s.sortFreeze);
+  const freezeSort = useStore((s) => s.freezeSort);
   const manual = sortMode === "manual";
   const [order, setOrder] = useState(open);
   useEffect(() => setOrder(tasks.filter(isOpen)), [tasks]);
   const shown = useMemo(() => sortTasks(order, sortMode, categories), [order, sortMode, categories]);
 
+  // Sortierung wurde durch Ziehen auf „Manuell“ umgestellt: Die bisher
+  // angezeigte Reihenfolge bleibt stehen (noch im selben Render, kein Springen).
+  const [seenFreeze, setSeenFreeze] = useState(freeze.n);
+  if (freeze.n !== seenFreeze) {
+    setSeenFreeze(freeze.n);
+    const byId = new Map(order.map((t) => [t.id, t]));
+    const dragged = freeze.ids.length === order.length && freeze.ids.every((id) => byId.has(id));
+    setOrder(dragged ? freeze.ids.map((id) => byId.get(id)!) : sortTasks(order, freeze.from, categories));
+  }
+
   useDndMonitor({
     onDragEnd: ({ active, over }) => {
-      // Bei automatischer Sortierung gibt es keine eigene Reihenfolge zu ändern
-      if (!manual || !over || active.id === over.id) return;
-      const from = order.findIndex((t) => t.id === active.id);
-      const to = order.findIndex((t) => t.id === over.id);
+      if (!over || active.id === over.id) return;
+      const from = shown.findIndex((t) => t.id === active.id);
+      const to = shown.findIndex((t) => t.id === over.id);
       if (from < 0 || to < 0) return;
-      const next = arrayMove(order, from, to);
-      setOrder(next);
-      attempt(() => api.reorderTasks([...next, ...done, ...skipped].map((t) => t.id)));
+      const next = arrayMove(shown, from, to);
+      const ids = [...next, ...done, ...skipped].map((t) => t.id);
+      if (manual) {
+        setOrder(next);
+        attempt(() => api.reorderTasks(ids));
+        return;
+      }
+      // Ziehen überschreibt die automatische Sortierung: Was gerade zu sehen
+      // ist, wird überall zur eigenen Reihenfolge, nur die gezogene Aufgabe wandert.
+      const mode = sortMode;
+      freezeSort(next.map((t) => t.id));
+      attempt(async () => {
+        await api.freezeSort(mode);
+        await api.reorderTasks(ids);
+      });
     },
   });
 
@@ -60,7 +84,7 @@ export function TaskList({ tasks, context, previews = [], postponed = [], doneKe
       {!tasks.length && previews.length > 0 && (
         <div className="mb-1 px-1 text-[13px] text-ink-3">Noch keine besonderen Aufgaben für diesen Tag.</div>
       )}
-      <SortableContext items={shown.map((t) => t.id)} strategy={manual ? verticalListSortingStrategy : noShift}>
+      <SortableContext items={shown.map((t) => t.id)} strategy={verticalListSortingStrategy}>
         <AnimatePresence initial={false}>
           {shown.map((t) => (
             <SortableTaskItem key={t.id} task={t} context={context} />
@@ -155,9 +179,6 @@ function Collapsible({
   );
 }
 
-/** Beim automatischen Sortieren weichen die anderen Aufgaben beim Ziehen nicht aus. */
-const noShift: SortingStrategy = () => null;
-
 /** Zeile über der Liste: offene Aufgaben, geschätzte Zeit, Sortierung. */
 function ListToolbar({ open }: { open: Task[] }) {
   const sortMode = useStore((s) => s.sortMode);
@@ -210,7 +231,7 @@ function ListToolbar({ open }: { open: Task[] }) {
           </button>
         ))}
         <p className="px-2.5 pb-1 pt-1.5 text-[11px] leading-snug text-ink-3">
-          Gilt für alle Listen. Aufgaben ohne Angabe stehen am Ende. Ziehen zum Umsortieren geht nur bei „Manuell“.
+          Gilt für alle Listen. Aufgaben ohne Angabe stehen am Ende. Ziehst du eine Aufgabe, wird die aktuelle Reihenfolge zu deiner eigenen („Manuell“).
         </p>
       </Popover>
     </div>
@@ -235,26 +256,39 @@ function PostponedRow({ item }: { item: Postponed }) {
   };
   return (
     <div className="pb-1.5">
-      <button
-        type="button"
-        onClick={go}
-        data-postponed-title={item.title}
-        title="Zur Aufgabe springen"
-        className="group/pp flex min-h-[46px] w-full items-center gap-3 rounded-xl border border-line bg-surface py-2 pl-3.5 pr-3 text-left shadow-card transition-colors hover:border-line-strong"
-      >
-        <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-3 text-ink-2">
-          {item.toDate ? <ArrowRight size={11} strokeWidth={2.4} /> : <Inbox size={11} strokeWidth={2.2} />}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[14px] text-ink-3">{item.title}</span>
-          <span className="mt-0.5 flex items-center gap-3 truncate text-[12px] text-ink-3">
-            <span className="text-ink-2">{where}</span>
-            {item.done && <span className="text-success">dort erledigt</span>}
-            {category && <CategoryLabel category={category} />}
+      <div className="group/pp flex min-h-[46px] w-full items-center rounded-xl border border-line bg-surface shadow-card transition-colors hover:border-line-strong">
+        <button
+          type="button"
+          onClick={go}
+          data-postponed-title={item.title}
+          title="Zur Aufgabe springen"
+          className="flex min-w-0 flex-1 items-center gap-3 self-stretch rounded-xl py-2 pl-3.5 pr-2 text-left"
+        >
+          <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-3 text-ink-2">
+            {item.toDate ? <ArrowRight size={11} strokeWidth={2.4} /> : <Inbox size={11} strokeWidth={2.2} />}
           </span>
-        </span>
-        <ArrowRight size={14} className="shrink-0 text-ink-3 opacity-0 transition-opacity group-hover/pp:opacity-100" />
-      </button>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[14px] text-ink-3">{item.title}</span>
+            <span className="mt-0.5 flex items-center gap-3 truncate text-[12px] text-ink-3">
+              <span className="text-ink-2">{where}</span>
+              {item.done && <span className="text-success">dort erledigt</span>}
+              {category && <CategoryLabel category={category} />}
+            </span>
+          </span>
+          <ArrowRight size={14} className="shrink-0 text-ink-3 opacity-0 transition-opacity group-hover/pp:opacity-100" />
+        </button>
+        {!item.done && (
+          <button
+            type="button"
+            onClick={() => restorePostponed(item)}
+            title={`Wieder als offene Aufgabe auf ${formatRelativeInline(item.fromDate, today)} holen`}
+            className="mr-2 flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
+          >
+            <Undo2 size={13} strokeWidth={2.2} />
+            Zurückholen
+          </button>
+        )}
+      </div>
     </div>
   );
 }

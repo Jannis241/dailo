@@ -43,6 +43,13 @@ interface AppStore {
   setTheme: (t: Theme) => void;
   setAccent: (a: Accent) => void;
   setSortMode: (m: SortMode) => void;
+  /**
+   * Wurde beim automatischen Sortieren gezogen: Die angezeigte Reihenfolge
+   * aller Listen wird zur eigenen, die Sortierung steht danach auf „Manuell“.
+   * `ids` ist die neue Reihenfolge der Liste, in der gezogen wurde.
+   */
+  sortFreeze: { n: number; from: SortMode; ids: number[] };
+  freezeSort: (ids: number[]) => void;
   toast: (t: Omit<Toast, "id">) => void;
   dismissToast: (id: number) => void;
   /** Meldung bleibt stehen, solange der Mauszeiger darüber ist */
@@ -84,6 +91,7 @@ export const useStore = create<AppStore>((set, get) => ({
   theme: "system",
   accent: "violet",
   sortMode: "manual",
+  sortFreeze: { n: 0, from: "manual", ids: [] },
   settings: {},
   setSettingLocal: (key, value) => set((s) => ({ settings: { ...s.settings, [key]: value } })),
   toasts: [],
@@ -143,6 +151,12 @@ export const useStore = create<AppStore>((set, get) => ({
   setSortMode: (sortMode) => {
     set({ sortMode });
     api.setSetting("sort_mode", sortMode).catch((e) => get().toast({ message: errorMessage(e), tone: "error" }));
+  },
+  freezeSort: (ids) => {
+    const from = get().sortMode;
+    if (from === "manual") return;
+    set((s) => ({ sortFreeze: { n: s.sortFreeze.n + 1, from, ids } }));
+    get().setSortMode("manual");
   },
 
   toast: (t) => {

@@ -21,7 +21,8 @@ export function Sidebar({ compact }: { compact: boolean }) {
   const selectDate = useStore((s) => s.selectDate);
   const todays = useLive(() => api.daySummaries(today, today), [today]);
   const general = useLive(() => api.listGeneral(), []);
-  const openToday = todays?.[0] ? todays[0].total - todays[0].done : 0;
+  // Übersprungenes ist für heute erledigt, auch wenn es nicht geschafft wurde
+  const openToday = todays?.[0] ? todays[0].total - todays[0].done - todays[0].skipped : 0;
   const openGeneral = general?.filter((t) => !t.done).length ?? 0;
   const counts: Partial<Record<View, number>> = { today: openToday, general: openGeneral };
 

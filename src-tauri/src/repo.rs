@@ -495,6 +495,132 @@ pub fn move_task(conn: &Connection, id: i64, date: Option<&str>, today: &str) ->
     get_task(conn, id)
 }
 
+/// Setzt eine Aufgabe an einen früheren Platz zurück, ohne dass dabei eine neue
+/// Verschiebung entsteht. Der Verschiebe-Eintrag für `date` und alle danach
+/// entstandenen Einträge dieser Aufgabe entfallen – als wäre nie verschoben worden.
+fn return_task(conn: &Connection, task: &Task, date: Option<&str>, position: Option<i64>) -> AppResult<()> {
+    use rusqlite::OptionalExtension;
+    if task.kind == "daily" {
+        return Err(AppError::msg(
+            "Daily Aufgaben bleiben an ihrem Tag und können nicht verschoben werden.",
+        ));
+    }
+    if let Some(d) = date {
+        let first: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM postponements WHERE task_id = ?1 AND from_date = ?2",
+                params![task.id, d],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(pid) = first {
+            conn.execute(
+                "DELETE FROM postponements WHERE task_id = ?1 AND id >= ?2",
+                params![task.id, pid],
+            )?;
+        }
+    }
+    let pos = match position {
+        Some(p) => p,
+        None => insert_position(conn, date)?,
+    };
+    conn.execute(
+        "UPDATE tasks SET date = ?1, position = ?2, updated_at = ?3, skipped_at = NULL, skip_reason = NULL
+         WHERE id = ?4",
+        params![date, pos, now(), task.id],
+    )?;
+    Ok(())
+}
+
+/// „Rückgängig“ nach dem Verschieben: zurück an den alten Tag und Platz.
+pub fn undo_move(conn: &mut Connection, id: i64, date: Option<&str>, position: i64) -> AppResult<Task> {
+    if let Some(d) = date {
+        check_date(d)?;
+    }
+    let tx = conn.transaction()?;
+    let task = get_task(&tx, id)?;
+    return_task(&tx, &task, date, Some(position))?;
+    tx.commit()?;
+    get_task(conn, id)
+}
+
+/// „Zurückholen“: Eine von `from_date` weg verschobene Aufgabe kommt als offene
+/// Aufgabe an diesen Tag zurück; die Verschiebung zählt nicht mehr.
+pub fn restore_postponed(conn: &mut Connection, id: i64, from_date: &str) -> AppResult<Task> {
+    check_date(from_date)?;
+    let tx = conn.transaction()?;
+    let task = get_task(&tx, id)?;
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM postponements WHERE task_id = ?1 AND from_date = ?2)",
+        params![id, from_date],
+        |r| r.get(0),
+    )?;
+    if !exists {
+        return Err(AppError::msg("Diese Verschiebung gibt es nicht mehr."));
+    }
+    if task.done {
+        return Err(AppError::msg(
+            "Die Aufgabe ist schon erledigt – sie bleibt an dem Tag, an dem du sie geschafft hast.",
+        ));
+    }
+    return_task(&tx, &task, Some(from_date), None)?;
+    tx.commit()?;
+    get_task(conn, id)
+}
+
+/// Übernimmt eine automatische Sortierung als eigene Reihenfolge – in allen
+/// Listen (jeder Tag und die allgemeinen Aufgaben). Offene Aufgaben werden wie
+/// in der Anzeige sortiert: ohne Angabe ans Ende, bei Gleichstand bleibt die
+/// bisherige Reihenfolge. Erledigte und übersprungene folgen unverändert.
+pub fn freeze_sort(conn: &mut Connection, mode: &str) -> AppResult<()> {
+    if mode == "manual" || !SORT_MODES.contains(&mode) {
+        return Err(AppError::msg("Unbekannte Sortierung."));
+    }
+    let desc = mode.ends_with("_desc");
+    let tx = conn.transaction()?;
+    // (id, Liste, offen, Schlüssel, Position)
+    let rows: Vec<(i64, Option<String>, bool, Option<i64>, i64)> = {
+        let mut stmt = tx.prepare(
+            "SELECT t.id, t.date, t.done = 0 AND t.skipped_at IS NULL,
+                    CASE ?1 WHEN 'category' THEN c.position
+                            WHEN 'duration_asc' THEN t.duration_min WHEN 'duration_desc' THEN t.duration_min
+                            ELSE t.difficulty END,
+                    t.position
+             FROM tasks t LEFT JOIN categories c ON c.id = t.category_id
+             WHERE t.deleted_at IS NULL
+             ORDER BY t.date, t.position, t.id",
+        )?;
+        let rows = stmt.query_map([mode], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let mut start = 0;
+    while start < rows.len() {
+        let mut end = start;
+        while end < rows.len() && rows[end].1 == rows[start].1 {
+            end += 1;
+        }
+        let group = &rows[start..end];
+        let mut open: Vec<_> = group.iter().filter(|r| r.2).collect();
+        open.sort_by(|a, b| match (a.3, b.3) {
+            (None, None) => std::cmp::Ordering::Equal,
+            (None, _) => std::cmp::Ordering::Greater,
+            (_, None) => std::cmp::Ordering::Less,
+            (Some(x), Some(y)) if desc => y.cmp(&x),
+            (Some(x), Some(y)) => x.cmp(&y),
+        });
+        let rest = group.iter().filter(|r| !r.2);
+        let changed = open.iter().zip(group.iter().filter(|r| r.2)).any(|(a, b)| a.0 != b.0);
+        if changed {
+            for (i, r) in open.into_iter().chain(rest).enumerate() {
+                tx.execute("UPDATE tasks SET position = ?1 WHERE id = ?2", params![i as i64, r.0])?;
+            }
+        }
+        start = end;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 /// Aufgaben, die von diesem Tag weg verschoben wurden.
 pub fn list_postponed(conn: &Connection, date: &str) -> AppResult<Vec<Postponed>> {
     check_date(date)?;
@@ -2122,6 +2248,113 @@ mod tests {
         move_task(&c, a.id, Some(WED), WED).unwrap();
         move_task(&c, a.id, None, WED).unwrap();
         assert_eq!(list_postponed(&c, WED).unwrap()[0].to_date, None);
+    }
+
+    #[test]
+    fn undo_move_never_creates_a_postponement() {
+        let mut c = conn();
+        // von morgen / aus Allgemein auf heute geholt und wieder zurück: heute zählt nichts
+        let a = create_task(&c, "Morgen", Some(THU), None).unwrap();
+        let g = create_task(&c, "Allgemein", None, None).unwrap();
+        move_task(&c, a.id, Some(WED), WED).unwrap();
+        move_task(&c, g.id, Some(WED), WED).unwrap();
+        undo_move(&mut c, a.id, Some(THU), a.position).unwrap();
+        undo_move(&mut c, g.id, None, g.position).unwrap();
+        assert!(list_postponed(&c, WED).unwrap().is_empty());
+        assert_eq!(get_task(&c, a.id).unwrap().date.as_deref(), Some(THU));
+        assert_eq!(get_task(&c, g.id).unwrap().date, None);
+        // „Auf heute“ aus der Vergangenheit rückgängig: weder Di noch heute zählen
+        let o = create_task(&c, "Alt", Some(TUE), None).unwrap();
+        let moved = move_task(&c, o.id, Some(WED), WED).unwrap();
+        assert_eq!(moved.date.as_deref(), Some(WED));
+        assert_eq!(list_postponed(&c, TUE).unwrap().len(), 1);
+        let back = undo_move(&mut c, o.id, Some(TUE), o.position).unwrap();
+        assert_eq!((back.date.as_deref(), back.position), (Some(TUE), o.position));
+        assert!(list_postponed(&c, TUE).unwrap().is_empty());
+        assert!(list_postponed(&c, WED).unwrap().is_empty());
+    }
+
+    #[test]
+    fn restore_postponed_brings_the_task_back_and_clears_the_chain() {
+        let mut c = conn();
+        let a = create_task(&c, "Kette", Some(MON), None).unwrap();
+        move_task(&c, a.id, Some(TUE), WED).unwrap(); // Mo → Di
+        move_task(&c, a.id, Some(THU), WED).unwrap(); // Di → Do
+        skip_tasks(&mut c, &[a.id], Some("time"), WED).unwrap_err(); // Do liegt in der Zukunft
+        let other = create_task(&c, "Schon da", Some(MON), None).unwrap();
+        let back = restore_postponed(&mut c, a.id, MON).unwrap();
+        assert_eq!(back.date.as_deref(), Some(MON));
+        assert!(!back.done && !back.skipped);
+        assert!(back.position > other.position, "kommt ans Ende der offenen Aufgaben");
+        assert!(list_postponed(&c, MON).unwrap().is_empty());
+        assert!(list_postponed(&c, TUE).unwrap().is_empty(), "spätere Verschiebungen fallen mit weg");
+        // nur ein Glied der Kette zurückholen: der frühere Eintrag bleibt
+        move_task(&c, a.id, Some(TUE), WED).unwrap();
+        move_task(&c, a.id, Some(WED), WED).unwrap();
+        restore_postponed(&mut c, a.id, TUE).unwrap();
+        assert_eq!(list_postponed(&c, MON).unwrap().len(), 1);
+        assert!(list_postponed(&c, TUE).unwrap().is_empty());
+        // ohne Eintrag oder schon erledigt: kein Zurückholen
+        assert!(restore_postponed(&mut c, a.id, TUE).is_err());
+        let d = create_task(&c, "Erledigt", Some(WED), None).unwrap();
+        move_task(&c, d.id, Some(THU), WED).unwrap();
+        set_task_done(&c, d.id, true).unwrap();
+        assert!(restore_postponed(&mut c, d.id, WED).is_err());
+        assert_eq!(get_task(&c, d.id).unwrap().date.as_deref(), Some(THU));
+    }
+
+    #[test]
+    fn restoring_a_skipped_postponed_task_reopens_it() {
+        let mut c = conn();
+        let a = create_task(&c, "A", Some(TUE), None).unwrap();
+        move_task(&c, a.id, Some(WED), WED).unwrap();
+        skip_tasks(&mut c, &[a.id], None, WED).unwrap();
+        let back = restore_postponed(&mut c, a.id, TUE).unwrap();
+        assert!(!back.skipped);
+    }
+
+    #[test]
+    fn freeze_sort_keeps_the_sorted_order_in_every_list() {
+        let mut c = conn();
+        let mk = |title: &str, date: Option<&str>, dur: Option<i64>| {
+            let t = create_task(&c, title, date, None).unwrap();
+            set_task_duration(&c, t.id, dur).unwrap();
+            t.id
+        };
+        mk("Lang", Some(WED), Some(60));
+        mk("Ohne", Some(WED), None);
+        mk("Kurz", Some(WED), Some(5));
+        mk("Mittel", Some(WED), Some(30));
+        mk("Auch kurz", Some(WED), Some(5));
+        let done = mk("Erledigt", Some(WED), Some(1));
+        set_task_done(&c, done, true).unwrap();
+        mk("G lang", None, Some(90));
+        mk("G kurz", None, Some(10));
+        mk("Morgen lang", Some(THU), Some(45));
+        mk("Morgen kurz", Some(THU), Some(15));
+
+        assert!(freeze_sort(&mut c, "unsinn").is_err());
+        freeze_sort(&mut c, "duration_asc").unwrap();
+        let open = |list: Vec<Task>| -> Vec<String> {
+            list.into_iter().filter(|t| !t.done).map(|t| t.title).collect()
+        };
+        // Gleichstand: bisherige Reihenfolge; ohne Angabe ans Ende
+        assert_eq!(open(list_day(&c, WED).unwrap()), ["Kurz", "Auch kurz", "Mittel", "Lang", "Ohne"]);
+        assert_eq!(open(list_general(&c).unwrap()), ["G kurz", "G lang"]);
+        assert_eq!(open(list_day(&c, THU).unwrap()), ["Morgen kurz", "Morgen lang"]);
+        assert_eq!(list_day(&c, WED).unwrap().len(), 6, "erledigte bleiben erhalten");
+
+        freeze_sort(&mut c, "duration_desc").unwrap();
+        assert_eq!(open(list_day(&c, WED).unwrap()), ["Lang", "Mittel", "Kurz", "Auch kurz", "Ohne"]);
+
+        // Kategorie: nach Position der Kategorie
+        let cats = list_categories(&c).unwrap();
+        let wed = list_day(&c, WED).unwrap();
+        let id = |t: &str| wed.iter().find(|x| x.title == t).unwrap().id;
+        set_task_category(&c, id("Ohne"), Some(cats[0].id)).unwrap();
+        set_task_category(&c, id("Lang"), Some(cats[2].id)).unwrap();
+        freeze_sort(&mut c, "category").unwrap();
+        assert_eq!(open(list_day(&c, WED).unwrap())[..2], ["Ohne", "Lang"]);
     }
 
     #[test]
