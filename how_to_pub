@@ -1,0 +1,15 @@
+Spätere Versionen
+
+1. Versionsnummer an drei Stellen erhöhen: package.json, src-tauri/Cargo.toml, src-tauri/tauri.conf.json.
+2. Dann:
+git commit -am "Version 1.0.1"
+git push
+git tag v1.0.1
+git push origin
+3. GitHub baut die DMG selbst, das dauert etwa 10
+   Minuten.
+4. Unter Releases den Entwurf prüfen und auf Publish
+   klicken.
+
+Wer die App vonersten Start diemacOS-Sicherheitsabfrage. Das liegt daran, dass die App
+nicht von Appletet 99 $ proJahr. Wie man sie trotzdem öffnet, steht im README.
