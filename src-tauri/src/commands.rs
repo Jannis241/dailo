@@ -145,6 +145,23 @@ pub fn set_task_done(state: State<AppState>, id: i64, done: bool) -> AppResult<(
     state.with(|c| repo::set_task_done(c, id, done))
 }
 
+/// Überspringt Aufgaben (bewusst nicht gemacht). `reason` ist optional.
+#[tauri::command]
+pub fn skip_tasks(state: State<AppState>, ids: Vec<i64>, reason: Option<String>) -> AppResult<()> {
+    let today = state.prepare_today()?;
+    state.with(|c| repo::skip_tasks(c, &ids, reason.as_deref(), &today))
+}
+
+#[tauri::command]
+pub fn unskip_tasks(state: State<AppState>, ids: Vec<i64>) -> AppResult<()> {
+    state.with(|c| repo::unskip_tasks(c, &ids))
+}
+
+#[tauri::command]
+pub fn set_skip_reason(state: State<AppState>, id: i64, reason: Option<String>) -> AppResult<()> {
+    state.with(|c| repo::set_skip_reason(c, id, reason.as_deref()))
+}
+
 #[tauri::command]
 pub fn set_task_difficulty(state: State<AppState>, id: i64, difficulty: Option<i64>) -> AppResult<()> {
     state.with(|c| repo::set_task_difficulty(c, id, difficulty))
@@ -167,7 +184,32 @@ pub fn restore_task(state: State<AppState>, id: i64) -> AppResult<()> {
 
 #[tauri::command]
 pub fn move_task(state: State<AppState>, id: i64, date: Option<String>) -> AppResult<Task> {
-    state.with(|c| repo::move_task(c, id, date.as_deref()))
+    let today = state.prepare_today()?;
+    state.with(|c| repo::move_task(c, id, date.as_deref(), &today))
+}
+
+/// Aufgaben, die von diesem Tag weg verschoben wurden.
+#[tauri::command]
+pub fn list_postponed(state: State<AppState>, date: String) -> AppResult<Vec<Postponed>> {
+    state.with(|c| repo::list_postponed(c, &date))
+}
+
+// --- Tagesnotiz -------------------------------------------------------------
+
+#[tauri::command]
+pub fn get_day_note(state: State<AppState>, date: String) -> AppResult<Option<DayNote>> {
+    state.with(|c| repo::get_day_note(c, &date))
+}
+
+#[tauri::command]
+pub fn set_day_note_text(state: State<AppState>, date: String, text: String) -> AppResult<()> {
+    state.with(|c| repo::set_day_note_text(c, &date, &text))
+}
+
+#[tauri::command]
+pub fn set_day_mood(state: State<AppState>, date: String, mood: Option<i64>) -> AppResult<()> {
+    let today = state.prepare_today()?;
+    state.with(|c| repo::set_day_mood(c, &date, mood, &today))
 }
 
 #[tauri::command]

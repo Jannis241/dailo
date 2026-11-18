@@ -159,12 +159,19 @@ try {
   await page.getByRole("dialog").getByText("Auf morgen").click();
   await wait(400);
   check(!(await row("Einkaufen").count()), "„Einkaufen“ ist aus heute verschwunden");
-  check(await page.getByText("Verschoben auf morgen").isVisible(), "Rückmeldung nach dem Verschieben");
+  check(await page.locator("[aria-live] span", { hasText: "Verschoben auf morgen" }).isVisible(), "Rückmeldung nach dem Verschieben");
+  check(
+    await main.getByTestId("section-übersprungen").locator('[data-postponed-title="Einkaufen"]').getByText("Verschoben auf morgen").isVisible(),
+    "Verschobene Aufgabe erscheint heute unter „Übersprungen“",
+  );
+  check(await main.getByTestId("progress").getByText(/1 verschoben/).isVisible(), "Tagesfortschritt zählt Verschobenes als nicht geschafft");
+  await shot("02b-verschoben-light");
 
   // Daily Aufgaben können nicht verschoben werden: Menü bietet es nicht an
   await row("Sport machen").hover();
   await row("Sport machen").getByRole("button", { name: "Aktionen", exact: true }).click();
   check(!(await page.getByRole("dialog").getByText("Auf morgen").count()), "Daily Aufgaben haben keine Verschieben-Option");
+  check(!(await page.getByRole("dialog").getByText(/Kategorie/).count()), "Kein „Kategorie“ mehr im …-Menü");
   await page.keyboard.press("Escape");
 
   console.log("Wochenübersicht");
@@ -179,6 +186,12 @@ try {
     const previewY = (await main.getByTestId("daily-previews").boundingBox()).y;
     check(taskY < previewY, "Tagesspezifische Aufgaben stehen über der Daily-Vorschau");
   }
+  // Notiz für einen zukünftigen Tag (Erinnerung) – ohne Stimmung
+  check(!(await main.getByRole("radiogroup", { name: "Stimmung" }).count()), "Keine Stimmung für zukünftige Tage");
+  await main.getByTestId("day-note").locator("textarea").fill("Zahnarzt um 10 Uhr – Versichertenkarte mitnehmen");
+  await main.getByTestId("day-note").locator("textarea").blur();
+  await wait(400);
+  check((await main.getByRole("button", { name: /^Do 19\..*mit Notiz/ }).count()) === 1, "Tag mit Notiz ist in der Tagesleiste markiert");
   await addTask("Neue Aufgabe für diesen Tag", "Zahnarzt anrufen");
   await shot("03-woche-light");
 
@@ -292,6 +305,18 @@ try {
   await shot("12-einstellungen-dark");
   await nav("Heute").click();
   await wait(300);
+  // Hinweis-Box unten passt zum dunklen Design
+  await main.getByTestId("section-übersprungen").locator('[data-postponed-title="Einkaufen"]').count();
+  await row("Bewerbung schreiben").hover();
+  await row("Bewerbung schreiben").getByRole("button", { name: "Aktionen", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Überspringen", exact: true }).click();
+  await wait(400);
+  const toastBg = await page.locator("[aria-live] > div").first().evaluate((el) => getComputedStyle(el).backgroundColor);
+  const lum = (toastBg.match(/\d+/g) || []).slice(0, 3).map(Number).reduce((a, b) => a + b, 0) / 3;
+  check(lum < 80, `Hinweis-Box im Dunkelmodus ist dunkel (${toastBg})`);
+  await shot("10a-toast-dark");
+  await page.getByRole("button", { name: "Rückgängig" }).click();
+  await wait(400);
   await row("Mathe lernen").getByText("Mathe lernen", { exact: true }).click();
   await wait(350);
   await shot("10-heute-dark");
@@ -325,6 +350,66 @@ try {
   await wait(300);
   check(!(await main.getByText("Sport machen").count() > 1), "Verpasste Daily Aufgaben werden nicht nachgeholt");
   await shot("15-tageswechsel-dark");
+
+  console.log("Tagesnotiz & Stimmung");
+  check(await main.getByTestId("note-reminder").getByText(/Zahnarzt um 10 Uhr/).isVisible(), "Erinnerung an die im Voraus geschriebene Notiz");
+  await main.getByTestId("note-reminder").click();
+  await wait(700);
+  check(await main.getByTestId("day-note").locator("textarea").evaluate((el) => el === document.activeElement), "Klick auf die Erinnerung springt zur Notiz");
+  await main.getByTestId("day-note").locator("textarea").press("End");
+  await main.getByTestId("day-note").locator("textarea").pressSequentially("\nWar entspannter als gedacht.");
+  await main.getByRole("radio", { name: "Stimmung: Gut" }).click();
+  await wait(500);
+  check((await main.getByRole("radio", { name: "Stimmung: Gut" }).getAttribute("aria-checked")) === "true", "Stimmung festgehalten");
+  await shot("15d-tagesnotiz-dark");
+  await page.reload();
+  await page.getByRole("heading", { name: "19. November" }).waitFor();
+  check((await main.getByTestId("day-note").locator("textarea").inputValue()).includes("War entspannter als gedacht."), "Tagesnotiz bleibt nach Neustart erhalten");
+  await main.getByText("Offen von früheren Tagen").click();
+  await wait(300);
+
+  console.log("Überspringen");
+  const overdueBox = main.locator("section").filter({ hasText: "Offen von früheren Tagen" });
+  const overdueRows = overdueBox.locator("[data-task-title]");
+  const nOverdue = await overdueRows.count();
+  const skipTitle = await overdueRows.first().getAttribute("data-task-title");
+  await overdueRows.first().getByRole("button", { name: "Aktionen" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Überspringen", exact: true }).click();
+  await wait(350);
+  check(await page.getByText(`„${skipTitle}“ übersprungen`).isVisible(), `Rückmeldung nach dem Überspringen von „${skipTitle}“`);
+  await shot("15a-uebersprungen-toast-dark");
+  await page.getByRole("group", { name: "Grund (freiwillig)" }).getByRole("button", { name: "Keine Zeit" }).click();
+  await wait(350);
+  check((await overdueRows.count()) === nOverdue - 1, "Übersprungenes verschwindet aus „Offen von früheren Tagen“");
+  if (nOverdue > 1) {
+    await overdueBox.getByRole("button", { name: /Alle überspringen/ }).click();
+    await wait(350);
+    check(!(await main.getByText("Offen von früheren Tagen").count()), "„Alle überspringen“ räumt den Rückstau auf");
+    await page.getByRole("button", { name: "Rückgängig" }).click();
+    await wait(400);
+    check((await overdueRows.count()) === nOverdue - 1, "Rückgängig holt die übersprungenen Aufgaben zurück");
+  }
+  // Daily von heute bewusst auslassen
+  await row("Sport machen").getByRole("button", { name: "Aktionen" }).click();
+  check(!(await page.getByRole("dialog").getByText("Auf morgen").count()), "Daily: Überspringen ja, Verschieben nein");
+  await page.getByRole("dialog").getByRole("button", { name: "Überspringen", exact: true }).click();
+  await wait(400);
+  check(await main.getByTestId("section-übersprungen").locator('[data-task-title="Sport machen"]').isVisible(), "Bereich „Übersprungen“ unter der Liste");
+  check((await main.getByRole("checkbox", { name: /„Sport machen“ übersprungen/ }).getAttribute("data-skipped")) === "true", "Eigenes Symbol für übersprungen");
+  check(await main.getByTestId("progress").getByText(/1 übersprungen/).isVisible(), "Tagesfortschritt nennt Übersprungenes");
+  await shot("15b-uebersprungen-dark");
+  // Grund nachträglich in der aufgeklappten Aufgabe
+  await row("Sport machen").getByText("Sport machen", { exact: true }).click();
+  await wait(300);
+  await main.getByRole("radio", { name: "Keine Lust" }).click();
+  await wait(300);
+  check((await main.getByRole("radio", { name: "Keine Lust" }).getAttribute("aria-checked")) === "true", "Grund in der aufgeklappten Aufgabe wählbar");
+  await shot("15c-uebersprungen-grund-dark");
+  // doch gemacht → abhaken macht aus übersprungen erledigt
+  await main.getByRole("checkbox", { name: /„Sport machen“ übersprungen/ }).click();
+  await wait(800);
+  check(await main.getByTestId("section-erledigt").locator('[data-task-title="Sport machen"]').isVisible(), "Abhaken einer übersprungenen Aufgabe → erledigt");
+  check(!(await main.getByTestId("section-übersprungen").count()), "… und nicht mehr übersprungen");
   await nav("Wochenübersicht").click();
   await wait(250);
   await main.getByRole("button", { name: "Vorherige 7 Tage" }).click();
@@ -333,6 +418,12 @@ try {
   await wait(300);
   check((await row("Supplemente nehmen").count()) === 1, "Erledigte Daily Aufgabe von gestern bleibt");
   check(!(await row("Lesen").count()), "Unerledigte Daily Aufgabe von gestern wurde entfernt");
+  const skippedRow = main.getByTestId("section-übersprungen").locator(`[data-task-title="${skipTitle}"]`);
+  check(await skippedRow.getByText("Keine Zeit").isVisible(), "Übersprungene Aufgabe bleibt an ihrem Tag – mit Grund");
+  await skippedRow.getByRole("button", { name: "Aktionen" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Wieder öffnen" }).click();
+  await wait(400);
+  check(!(await skippedRow.count()) && (await row(skipTitle).count()) === 1, "„Wieder öffnen“ macht sie wieder offen");
 
   console.log("Schmales Fenster");
   await page.setViewportSize({ width: 780, height: 620 });
@@ -391,6 +482,11 @@ try {
   const count = await main.getByTestId("all-insights").locator("li").count();
   check(count >= 25, `Alle Erkenntnisse: ${count} Einträge`);
   check((await main.getByTestId("all-insights").locator("h3").count()) >= 7, "Erkenntnisse nach Themen gruppiert");
+  const factsIn = (topic) => main.getByTestId("all-insights").locator("section").filter({ has: page.locator("h3", { hasText: topic }) }).locator("li").count();
+  const skipFacts = await factsIn("Übersprungen & verschoben");
+  check(skipFacts >= 8, `Erkenntnisse zu Übersprungenem/Verschobenem: ${skipFacts}`);
+  const moodFacts = await factsIn("Stimmung");
+  check(moodFacts >= 3, `Erkenntnisse zur Stimmung: ${moodFacts}`);
   await main.getByTestId("all-insights").scrollIntoViewIfNeeded();
   await shot("19-erkenntnisse-light");
   await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 900));
@@ -401,7 +497,7 @@ try {
   await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 0));
   await wait(200);
   await shot("20-stats-light");
-  for (const h of ["Verlauf", "Aktivitätskalender", "Wochentage", "Tageszeit", "Was auf dich zukommt", "Kategorien", "Daily Aufgaben"])
+  for (const h of ["Verlauf", "Aktivitätskalender", "Wochentage", "Tageszeit", "Was auf dich zukommt", "Kategorien", "Übersprungen & verschoben", "Stimmung", "Daily Aufgaben"])
     check(await main.getByRole("heading", { name: h, exact: true }).isVisible(), `Statistik-Abschnitt „${h}“`);
   const streakVal = await main.getByText("Aktuelle Serie").first().locator("..").locator("span").first().textContent();
   check(Number(streakVal) >= 0, `Serie wird angezeigt (${streakVal})`);
@@ -414,7 +510,7 @@ try {
   await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 700));
   await main.getByRole("radio", { name: "30 Tage" }).click();
   await wait(300);
-  const bar = main.locator('svg[aria-label^="Erledigte und offen"] rect[role="img"]').nth(20);
+  const bar = main.locator('svg[aria-label^="Erledigte, übersprungene"] rect[role="img"]').nth(20);
   await bar.hover();
   await wait(200);
   check(await main.getByText(/Quote: \d+ %/).first().isVisible(), "Tooltip mit Quote beim Überfahren");

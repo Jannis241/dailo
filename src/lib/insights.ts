@@ -6,9 +6,11 @@
  * meldet sich nur, wenn genug Daten vorliegen und der Effekt deutlich ist.
  */
 import { addDays, diffDays, formatShort, fromIso, monthName, weekdayName } from "./dates";
-import type { Category, FactTask, InsightData, Template } from "./types";
+import type { Category, FactPostponed, FactTask, InsightData, Template } from "./types";
 
-export type InsightTopic = "rhythmus" | "planung" | "routinen" | "fortschritt" | "aufwand" | "kategorien" | "rekorde" | "gewohnheiten";
+export type InsightTopic =
+  | "rhythmus" | "planung" | "routinen" | "fortschritt" | "aufwand" | "kategorien" | "rekorde" | "gewohnheiten" | "uebersprungen"
+  | "stimmung";
 
 export const TOPICS: { key: InsightTopic; label: string }[] = [
   { key: "rhythmus", label: "Dein Rhythmus" },
@@ -19,6 +21,8 @@ export const TOPICS: { key: InsightTopic; label: string }[] = [
   { key: "kategorien", label: "Kategorien" },
   { key: "rekorde", label: "Rekorde & Meilensteine" },
   { key: "gewohnheiten", label: "Gewohnheiten" },
+  { key: "uebersprungen", label: "Übersprungen & verschoben" },
+  { key: "stimmung", label: "Stimmung" },
 ];
 
 export interface Insight {
@@ -65,9 +69,15 @@ const minuteOf = (doneAt: string) => {
   return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
 };
 
+/** Eine Aufgabe, die für einen Tag geplant war. Verschobene erscheinen am
+ *  ursprünglichen Tag als eigener, nicht geschaffter Eintrag (`postponed`). */
+type PTask = FactTask & { postponed?: boolean };
+
 interface Planned {
   done: boolean;
-  task?: FactTask;
+  skipped?: boolean;
+  postponed?: boolean;
+  task?: PTask;
 }
 
 interface Ctx {
@@ -75,7 +85,12 @@ interface Ctx {
   firstUse: string;
   start: string;
   tasks: FactTask[];
-  /** Tagesaufgaben + verpasste Dailys an abgeschlossenen Tagen (vor heute) */
+  /** Tagesaufgaben + Verschiebungen (am ursprünglichen Tag, nicht geschafft) */
+  planned: PTask[];
+  postponed: FactPostponed[];
+  /** Stimmung je Tag */
+  moods: Map<string, number>;
+  /** Tagesaufgaben + verpasste Dailys + Verschiebungen an abgeschlossenen Tagen (vor heute) */
   closedDays: Map<string, Planned[]>;
   /** abgeschlossene Kalendertage seit Start */
   calendar: string[];
@@ -90,11 +105,18 @@ function context(data: InsightData, categories: Category[], templates: Template[
   const today = data.today;
   const dates = data.tasks.map((t) => t.date).filter((d): d is string => !!d && d < today);
   const start = [data.firstUse, ...dates, ...data.missed.map((m) => m.date)].sort()[0] ?? today;
+  const postponed = data.postponed ?? [];
+  const pseudo: PTask[] = postponed.map((p) => ({
+    id: p.taskId, date: p.from, daily: false, done: false, doneAt: null, skipped: false, skippedAt: null, skipReason: null,
+    created: p.created, difficulty: p.difficulty, duration: p.duration, categoryId: p.categoryId, templateId: null,
+    title: p.title, subtasks: 0, subtasksDone: 0, notes: false, postponed: true,
+  }));
+  const planned: PTask[] = [...data.tasks, ...pseudo];
   const closedDays = new Map<string, Planned[]>();
-  for (const t of data.tasks) {
+  for (const t of planned) {
     if (!t.date || t.date >= today) continue;
     const list = closedDays.get(t.date) ?? [];
-    list.push({ done: t.done, task: t });
+    list.push({ done: t.done, skipped: t.skipped, postponed: t.postponed, task: t });
     closedDays.set(t.date, list);
   }
   const missedByTpl = new Map<number, string[]>();
@@ -112,7 +134,11 @@ function context(data: InsightData, categories: Category[], templates: Template[
     .filter((t) => t.doneAt)
     .map((t) => ({ ...t, minute: minuteOf(t.doneAt!), doneDate: t.doneAt!.slice(0, 10) }))
     .filter((t) => Number.isFinite(t.minute));
-  return { today, firstUse: data.firstUse, start, tasks: data.tasks, closedDays, calendar, done, timed, categories, templates, missedByTpl };
+  const moods = new Map((data.moods ?? []).map((m) => [m.date, m.mood]));
+  return {
+    today, firstUse: data.firstUse, start, tasks: data.tasks, planned, postponed, moods, closedDays, calendar, done, timed,
+    categories, templates, missedByTpl,
+  };
 }
 
 const rate = (items: Planned[]) => (items.length ? items.filter((i) => i.done).length / items.length : 0);
@@ -342,7 +368,7 @@ const planningHorizon: Rule = (c) => {
 };
 
 const aheadVsSpontaneous: Rule = (c) => {
-  const manual = c.tasks.filter((t) => !t.daily && t.date && t.date < c.today);
+  const manual = c.planned.filter((t) => !t.daily && t.date && t.date < c.today);
   const same = manual.filter((t) => t.created >= t.date!).map((t) => ({ done: t.done }));
   const ahead = manual.filter((t) => t.created < t.date!).map((t) => ({ done: t.done }));
   if (same.length < 10 || ahead.length < 10) return null;
@@ -390,7 +416,9 @@ function dailyRecords(c: Ctx) {
   return c.templates.map((tpl) => {
     const doneDates = c.tasks.filter((t) => t.templateId === tpl.id && t.done && t.date && t.date < c.today).map((t) => t.date!);
     const missed = c.missedByTpl.get(tpl.id) ?? [];
-    return { tpl, doneDates, missed, total: doneDates.length + missed.length };
+    // bewusst übersprungene Tage zählen wie nicht geschafft
+    const skipped = c.tasks.filter((t) => t.templateId === tpl.id && t.skipped && t.date && t.date < c.today).length;
+    return { tpl, doneDates, missed, total: doneDates.length + missed.length + skipped };
   });
 }
 
@@ -616,7 +644,7 @@ const comeback: Rule = (c) => {
 // ---------------------------------------------------------------------------
 
 const difficultyRate: Rule = (c) => {
-  const closed = c.tasks.filter((t) => t.date && t.date < c.today && t.difficulty);
+  const closed = c.planned.filter((t) => t.date && t.date < c.today && t.difficulty);
   const easy = closed.filter((t) => t.difficulty! <= 3);
   const hard = closed.filter((t) => t.difficulty! >= 8);
   if (easy.length < 6 || hard.length < 6) return null;
@@ -653,7 +681,7 @@ const hardestWeekday: Rule = (c) => {
 };
 
 const durationRate: Rule = (c) => {
-  const closed = c.tasks.filter((t) => t.date && t.date < c.today && t.duration && !t.daily);
+  const closed = c.planned.filter((t) => t.date && t.date < c.today && t.duration && !t.daily);
   const short = closed.filter((t) => t.duration! <= 15);
   const long = closed.filter((t) => t.duration! >= 60);
   if (short.length < 6 || long.length < 6) return null;
@@ -707,7 +735,7 @@ const topCategory: Rule = (c) => {
 };
 
 const categoryRates: Rule = (c) => {
-  const closed = c.tasks.filter((t) => t.date && t.date < c.today && t.categoryId !== null && catName(c, t.categoryId));
+  const closed = c.planned.filter((t) => t.date && t.date < c.today && t.categoryId !== null && catName(c, t.categoryId));
   const by = new Map<number, FactTask[]>();
   closed.forEach((t) => by.set(t.categoryId!, [...(by.get(t.categoryId!) ?? []), t]));
   const valid = [...by.entries()].filter(([, l]) => l.length >= 8).map(([id, l]) => ({ id, r: rate(l) }));
@@ -892,11 +920,460 @@ const oldestGeneral: Rule = (c) => {
 };
 
 const oldestOverdue: Rule = (c) => {
-  const open = c.tasks.filter((t) => !t.daily && !t.done && t.date && t.date < c.today).sort((a, b) => a.date!.localeCompare(b.date!));
+  const open = c.tasks.filter((t) => !t.daily && !t.done && !t.skipped && t.date && t.date < c.today).sort((a, b) => a.date!.localeCompare(b.date!));
   if (open.length < 1) return null;
   const age = diffDays(open[0].date!, c.today);
   if (age < 3) return null;
   return { id: "gewohnheiten.liegengeblieben", topic: "gewohnheiten", title: `${plural(open.length, "Aufgabe", "Aufgaben")} liegen geblieben`, text: `Von früheren Tagen ${open.length === 1 ? "ist noch eine Aufgabe" : `sind noch ${open.length} Aufgaben`} offen – die älteste, ${q(open[0].title)}, seit ${age} Tagen. Erledigen, neu einplanen oder loslassen?`, weight: clamp(0.3 + open.length / 20) };
+};
+
+// ---------------------------------------------------------------------------
+// Übersprungen (bewusst nicht gemacht)
+// ---------------------------------------------------------------------------
+
+/** Geplantes abgeschlossener Tage inkl. Verschiebungen (ohne verpasste Dailys, die nur gezählt werden). */
+const closedTasks = (c: Ctx, manualOnly = false) =>
+  c.planned.filter((t) => t.date && t.date < c.today && (!manualOnly || !t.daily));
+const skipShare = (items: FactTask[]) => (items.length ? items.filter((t) => t.skipped).length / items.length : 0);
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+const skipDecision: Rule = (c) => {
+  const notDone = closedTasks(c, true).filter((t) => !t.done);
+  const skipped = notDone.filter((t) => t.skipped).length;
+  const postponed = notDone.filter((t) => t.postponed).length;
+  if (notDone.length < 10 || skipped + postponed < 5) return null;
+  const share = (skipped + postponed) / notDone.length;
+  const left = notDone.length - skipped - postponed;
+  const how = `überspringst du ${pct(skipped / notDone.length)} bewusst und verschiebst ${pct(postponed / notDone.length)} auf später`;
+  if (share >= 0.6)
+    return { id: "uebersprungen.entscheiden", topic: "uebersprungen", title: "Du triffst klare Entscheidungen", text: `Von dem, was du an einem Tag nicht schaffst, ${how}. Nur ${plural(left, "Aufgabe bleibt", "Aufgaben bleiben")} einfach liegen.`, weight: clamp(0.35 + share / 3) };
+  if (share <= 0.3)
+    return { id: "uebersprungen.entscheiden", topic: "uebersprungen", title: "Vieles bleibt einfach liegen", text: `Von dem, was du an einem Tag nicht schaffst, ${how}. ${plural(left, "Aufgabe bleibt", "Aufgaben bleiben")} einfach offen. Ein klares „Nein“ macht die Liste leichter.`, weight: 0.45 };
+  return { id: "uebersprungen.entscheiden", topic: "uebersprungen", title: "Mal entschieden, mal liegen gelassen", text: `Von dem, was du an einem Tag nicht schaffst, ${how}. Der Rest (${int(left)}) bleibt offen.`, weight: 0.3 };
+};
+
+const skipOverall: Rule = (c) => {
+  const planned = [...c.closedDays.values()].flat();
+  const skipped = planned.filter((p) => p.skipped).length;
+  if (skipped < 5 || planned.length < 30) return null;
+  const weeks = Math.max(1, c.calendar.length / 7);
+  return {
+    id: "uebersprungen.anteil",
+    topic: "uebersprungen",
+    title: `${pct(skipped / planned.length)} deiner Vorhaben übersprungen`,
+    text: `Von ${plural(planned.length, "geplanten Aufgabe", "geplanten Aufgaben")} hast du ${int(skipped)} bewusst übersprungen. Das sind im Schnitt ${num(skipped / weeks)} pro Woche.`,
+    weight: 0.35,
+  };
+};
+
+const skipWeekday: Rule = (c) => {
+  const by = Array.from({ length: 7 }, () => [] as FactTask[]);
+  closedTasks(c).forEach((t) => by[wdIndex(t.date!)].push(t));
+  const valid = by.map((items, i) => ({ i, n: items.length, r: skipShare(items) })).filter((x) => x.n >= 10);
+  if (valid.length < 5 || sum(by.map((b) => b.filter((t) => t.skipped).length)) < 8) return null;
+  valid.sort((a, b) => b.r - a.r);
+  const most = valid[0];
+  const least = valid[valid.length - 1];
+  if (most.r - least.r < 0.06) return null;
+  return {
+    id: "uebersprungen.wochentag",
+    topic: "uebersprungen",
+    title: `${cap(WD_PL[most.i])} überspringst du am meisten`,
+    text: `${cap(WD_PL[most.i])} überspringst du ${pct(most.r)} deiner Aufgaben, ${WD_PL[least.i]} nur ${pct(least.r)}. Vielleicht planst du dir für den ${WD[most.i]} zu viel vor.`,
+    weight: clamp(0.45 + (most.r - least.r) * 2),
+  };
+};
+
+const skipClassic: Rule = (c) => {
+  const groups = new Map<string, { title: string; skipped: number; done: number; n: number }>();
+  closedTasks(c, true).forEach((t) => {
+    const key = t.title.trim().toLowerCase();
+    const g = groups.get(key) ?? { title: t.title.trim(), skipped: 0, done: 0, n: 0 };
+    g.n++;
+    if (t.skipped) g.skipped++;
+    if (t.done) g.done++;
+    groups.set(key, g);
+  });
+  const top = [...groups.values()].sort((a, b) => b.skipped - a.skipped || b.n - a.n)[0];
+  if (!top || top.skipped < 3) return null;
+  return {
+    id: "uebersprungen.klassiker",
+    topic: "uebersprungen",
+    title: `Am häufigsten übersprungen: ${top.title}`,
+    text: `${q(top.title)} hast du ${top.skipped}-mal übersprungen und ${top.done}-mal erledigt.${
+      top.skipped > top.done
+        ? " Vielleicht ist sie gar nicht so wichtig? Oder sie braucht einen festen Platz in deiner Woche."
+        : ""
+    }`,
+    weight: clamp(0.4 + top.skipped / Math.max(1, top.n) / 2),
+  };
+};
+
+/** Vergleicht die Überspring-Quote zweier Gruppen. */
+function skipCompare(id: string, a: FactTask[], b: FactTask[], la: string, lb: string, title: string, tip: string): Insight | null {
+  if (a.length < 6 || b.length < 6) return null;
+  const ra = skipShare(a);
+  const rb = skipShare(b);
+  if (ra - rb < 0.05) return null;
+  const factor = rb > 0 ? ra / rb : Infinity;
+  if (factor < 1.5) return null;
+  return {
+    id,
+    topic: "uebersprungen",
+    title: Number.isFinite(factor) ? `${title} ${num(factor)}-mal so oft` : `${title} viel öfter`,
+    text: `${la} überspringst du zu ${pct(ra)}, ${lb} ${rb > 0 ? `nur zu ${pct(rb)}` : "so gut wie nie"}. ${tip}`,
+    weight: clamp(0.45 + (ra - rb) * 1.5),
+  };
+}
+
+const skipDuration: Rule = (c) => {
+  const m = closedTasks(c, true).filter((t) => t.duration);
+  return skipCompare(
+    "uebersprungen.dauer",
+    m.filter((t) => t.duration! >= 60),
+    m.filter((t) => t.duration! <= 15),
+    "Aufgaben ab einer Stunde",
+    "kurze bis 15 Minuten",
+    "Lange Aufgaben überspringst du",
+    "Große Brocken in kleinere Schritte zu teilen kann helfen.",
+  );
+};
+
+const skipDifficulty: Rule = (c) => {
+  const m = closedTasks(c, true).filter((t) => t.difficulty);
+  return skipCompare(
+    "uebersprungen.schwierigkeit",
+    m.filter((t) => t.difficulty! >= 8),
+    m.filter((t) => t.difficulty! <= 3),
+    "Schwere Aufgaben (8–10)",
+    "leichte (1–3)",
+    "Schwere Aufgaben überspringst du",
+    "Ein konkreter erster Schritt macht den Anfang oft leichter.",
+  );
+};
+
+const REASON_TEXT: Record<string, { title: string; text: (p: string) => string }> = {
+  time: { title: "Meistens fehlt die Zeit", text: (p) => `Wenn du einen Grund angibst, ist es zu ${p} „Keine Zeit“. Etwas weniger pro Tag einzuplanen könnte dir Luft verschaffen.` },
+  obsolete: { title: "Oft hat es sich von selbst erledigt", text: (p) => `${p} deiner Aufgaben mit Grund waren „nicht mehr nötig“. Pläne ändern sich, und das ist völlig in Ordnung.` },
+  motivation: { title: "Am häufigsten fehlt die Lust", text: (p) => `Bei ${p} der Aufgaben mit Grund fehlte die Lust. Kleinere Schritte oder eine feste Uhrzeit können helfen.` },
+  other: { title: "Meist aus anderen Gründen", text: (p) => `${p} deiner übersprungenen Aufgaben mit Grund fallen unter „Anderes“.` },
+};
+
+const skipReason: Rule = (c) => {
+  const withReason = c.tasks.filter((t) => t.skipped && t.skipReason);
+  if (withReason.length < 5) return null;
+  const counts = new Map<string, number>();
+  withReason.forEach((t) => counts.set(t.skipReason!, (counts.get(t.skipReason!) ?? 0) + 1));
+  const [top, n] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+  const share = n / withReason.length;
+  if (share < 0.35 || !REASON_TEXT[top]) return null;
+  return { id: "uebersprungen.grund", topic: "uebersprungen", title: REASON_TEXT[top].title, text: REASON_TEXT[top].text(pct(share)), weight: clamp(0.35 + share / 2) };
+};
+
+const skipCategory: Rule = (c) => {
+  const by = new Map<number, FactTask[]>();
+  closedTasks(c, true).forEach((t) => t.categoryId !== null && by.set(t.categoryId, [...(by.get(t.categoryId) ?? []), t]));
+  const valid = [...by.entries()]
+    .filter(([id, items]) => items.length >= 8 && catName(c, id))
+    .map(([id, items]) => ({ id, r: skipShare(items) }))
+    .sort((a, b) => b.r - a.r);
+  if (valid.length < 2 || valid[0].r < 0.08 || valid[0].r - valid[valid.length - 1].r < 0.06) return null;
+  const a = valid[0];
+  const b = valid[valid.length - 1];
+  return {
+    id: "uebersprungen.kategorie",
+    topic: "uebersprungen",
+    title: `${catName(c, a.id)}: am häufigsten übersprungen`,
+    text: `Aus ${catName(c, a.id)} überspringst du ${pct(a.r)} der Aufgaben, aus ${catName(c, b.id)} nur ${pct(b.r)}.`,
+    weight: clamp(0.4 + (a.r - b.r) * 1.5),
+  };
+};
+
+const skipVsForgot: Rule = (c) => {
+  const recs = c.templates
+    .map((tpl) => ({
+      tpl,
+      skipped: c.tasks.filter((t) => t.templateId === tpl.id && t.skipped && t.date! < c.today).length,
+      missed: (c.missedByTpl.get(tpl.id) ?? []).length,
+    }))
+    .filter((r) => r.skipped + r.missed >= 3);
+  const deliberate = recs.filter((r) => r.skipped >= 3 && r.skipped > r.missed).sort((a, b) => b.skipped - a.skipped)[0];
+  const forgot = recs.filter((r) => r.missed >= 3 && r.missed > r.skipped * 2).sort((a, b) => b.missed - a.missed)[0];
+  if (deliberate && forgot)
+    return {
+      id: "uebersprungen.bewusst-vs-vergessen",
+      topic: "uebersprungen",
+      title: `${deliberate.tpl.title}: bewusst, ${forgot.tpl.title}: vergessen`,
+      text: `${q(deliberate.tpl.title)} lässt du meist bewusst aus (${deliberate.skipped}× übersprungen, ${deliberate.missed}× vergessen). ${q(forgot.tpl.title)} rutscht dagegen eher durch (${forgot.missed}× vergessen). Eine feste Uhrzeit kann dabei helfen.`,
+      weight: 0.6,
+    };
+  if (deliberate)
+    return {
+      id: "uebersprungen.bewusst-vs-vergessen",
+      topic: "uebersprungen",
+      title: `${deliberate.tpl.title}: bewusst ausgelassen`,
+      text: `Wenn ${q(deliberate.tpl.title)} ausfällt, dann meist mit Absicht: ${deliberate.skipped}-mal übersprungen, nur ${deliberate.missed}-mal einfach vergessen.`,
+      weight: 0.45,
+    };
+  return null;
+};
+
+const skipTiming: Rule = (c) => {
+  const items = c.tasks
+    .filter((t) => t.skipped && t.skippedAt && t.date)
+    .map((t) => ({ lag: diffDays(t.date!, t.skippedAt!.slice(0, 10)), minute: minuteOf(t.skippedAt!) }))
+    .filter((x) => x.lag >= 0 && Number.isFinite(x.minute));
+  if (items.length < 8) return null;
+  const later = items.filter((x) => x.lag > 0);
+  const share = later.length / items.length;
+  if (share >= 0.5)
+    return { id: "uebersprungen.zeitpunkt", topic: "uebersprungen", title: "Du räumst im Nachhinein auf", text: `${pct(share)} deiner übersprungenen Aufgaben markierst du erst an einem späteren Tag, im Schnitt nach ${num(mean(later.map((x) => x.lag)))} Tagen.`, weight: 0.4 };
+  const same = items.filter((x) => x.lag === 0);
+  return { id: "uebersprungen.zeitpunkt", topic: "uebersprungen", title: "Klare Entscheidung am selben Tag", text: `${pct(1 - share)} deiner übersprungenen Aufgaben markierst du noch am selben Tag, meist gegen ${clock(median(same.map((x) => x.minute)))} Uhr.`, weight: 0.4 };
+};
+
+const skipTrend: Rule = (c) => {
+  const window = (from: string, to: string) => closedTasks(c).filter((t) => t.date! >= from && t.date! < to);
+  const recent = window(addDays(c.today, -30), c.today);
+  const before = window(addDays(c.today, -60), addDays(c.today, -30));
+  if (recent.length < 20 || before.length < 20) return null;
+  const a = skipShare(recent);
+  const b = skipShare(before);
+  if (Math.abs(a - b) < 0.04 || a + b === 0) return null;
+  return a < b
+    ? { id: "uebersprungen.trend", topic: "uebersprungen", title: "Du überspringst weniger", text: `In den letzten 30 Tagen hast du ${pct(a)} deiner Aufgaben übersprungen, in den 30 Tagen davor ${pct(b)}.`, weight: clamp(0.45 + (b - a) * 2) }
+    : { id: "uebersprungen.trend", topic: "uebersprungen", title: "Zuletzt mehr übersprungen", text: `In den letzten 30 Tagen hast du ${pct(a)} deiner Aufgaben übersprungen, davor ${pct(b)}. Vielleicht nimmst du dir gerade etwas zu viel vor?`, weight: clamp(0.45 + (a - b) * 2) };
+};
+
+// ---------------------------------------------------------------------------
+// Verschieben (aufgeschoben = an dem Tag nicht geschafft)
+// ---------------------------------------------------------------------------
+
+/** Pro Aufgabe: alle Verschiebungen, die letzte zuerst nach Datum sortiert. */
+function postponedByTask(c: Ctx) {
+  const m = new Map<number, FactPostponed[]>();
+  c.postponed.forEach((p) => m.set(p.taskId, [...(m.get(p.taskId) ?? []), p]));
+  return [...m.values()].map((list) => list.sort((a, b) => a.from.localeCompare(b.from)));
+}
+
+const postponeClassic: Rule = (c) => {
+  const groups = new Map<string, { title: string; n: number; tasks: Map<number, boolean> }>();
+  c.postponed.forEach((p) => {
+    const key = p.title.trim().toLowerCase();
+    const g = groups.get(key) ?? { title: p.title.trim(), n: 0, tasks: new Map() };
+    g.n++;
+    g.tasks.set(p.taskId, p.done);
+    groups.set(key, g);
+  });
+  const top = [...groups.values()].sort((a, b) => b.n - a.n)[0];
+  if (!top || top.n < 3) return null;
+  const done = [...top.tasks.values()].filter(Boolean).length;
+  const status = top.tasks.size === 1
+    ? done ? " Erledigt hast du sie am Ende trotzdem." : " Erledigt ist sie bis heute nicht – vielleicht ist es Zeit, sie bewusst zu überspringen?"
+    : ` Am Ende erledigt: ${done} von ${top.tasks.size} Mal.`;
+  return {
+    id: "verschoben.klassiker",
+    topic: "uebersprungen",
+    title: `Am häufigsten aufgeschoben: ${top.title}`,
+    text: `${q(top.title)} hast du ${top.n}-mal auf später verschoben.${status}`,
+    weight: clamp(0.4 + top.n / 15),
+  };
+};
+
+const postponeLaterDone: Rule = (c) => {
+  // nur Aufgaben, deren Ausgang feststeht: erledigt – oder nicht erledigt und das Ziel liegt in der Vergangenheit/Allgemein
+  const settled = postponedByTask(c)
+    .map((list) => list[list.length - 1])
+    .filter((p) => p.done || p.to === null || p.to < c.today);
+  if (settled.length < 8) return null;
+  const share = settled.filter((p) => p.done).length / settled.length;
+  if (share >= 0.6)
+    return { id: "verschoben.spaeter-erledigt", topic: "uebersprungen", title: "Aufgeschoben ist nicht aufgehoben", text: `${pct(share)} der Aufgaben, die du verschiebst, erledigst du später doch. Verschieben ist für dich ein echtes Werkzeug, kein Wegschieben.`, weight: clamp(0.4 + share / 3) };
+  if (share <= 0.35)
+    return { id: "verschoben.spaeter-erledigt", topic: "uebersprungen", title: "Verschoben heißt oft: nicht gemacht", text: `Nur ${pct(share)} der Aufgaben, die du verschiebst, erledigst du später noch. Manchmal ist bewusstes Überspringen ehrlicher – und entlastet die Liste.`, weight: 0.55 };
+  return { id: "verschoben.spaeter-erledigt", topic: "uebersprungen", title: `${pct(share)} des Verschobenen wird erledigt`, text: `Von den Aufgaben, die du auf später schiebst, erledigst du ${pct(share)} am Ende doch.`, weight: 0.35 };
+};
+
+const postponeChain: Rule = (c) => {
+  const done = postponedByTask(c).filter((list) => list[list.length - 1].done);
+  if (done.length < 6) return null;
+  const counts = done.map((l) => l.length);
+  const avg = mean(counts);
+  const max = Math.max(...counts);
+  const champ = done.find((l) => l.length === max)![0];
+  return {
+    id: "verschoben.kette",
+    topic: "uebersprungen",
+    title: avg < 1.25 ? "Einmal verschoben, dann erledigt" : `Im Schnitt ${num(avg)}-mal verschoben`,
+    text: avg < 1.25
+      ? `Was du verschiebst und später erledigst, schiebst du fast immer nur ein einziges Mal.`
+      : `Aufgaben, die du erst nach dem Verschieben erledigst, schiebst du im Schnitt ${num(avg)}-mal. Rekord: ${q(champ.title)} mit ${max} Verschiebungen.`,
+    weight: avg < 1.25 ? 0.35 : clamp(0.35 + (avg - 1) / 2),
+  };
+};
+
+const postponeWeekday: Rule = (c) => {
+  const by = Array.from({ length: 7 }, () => ({ n: 0, p: 0 }));
+  closedTasks(c, true).forEach((t) => {
+    const w = by[wdIndex(t.date!)];
+    w.n++;
+    if (t.postponed) w.p++;
+  });
+  if (sum(by.map((w) => w.p)) < 8) return null;
+  const valid = by.map((w, i) => ({ i, n: w.n, r: w.n ? w.p / w.n : 0 })).filter((x) => x.n >= 10);
+  if (valid.length < 5) return null;
+  valid.sort((a, b) => b.r - a.r);
+  const most = valid[0];
+  const least = valid[valid.length - 1];
+  if (most.r - least.r < 0.06) return null;
+  return {
+    id: "verschoben.wochentag",
+    topic: "uebersprungen",
+    title: `${cap(WD_PL[most.i])} schiebst du am meisten auf`,
+    text: `${cap(WD_PL[most.i])} verschiebst du ${pct(most.r)} deiner Aufgaben auf später, ${WD_PL[least.i]} nur ${pct(least.r)}.`,
+    weight: clamp(0.45 + (most.r - least.r) * 2),
+  };
+};
+
+const postponeVsSkip: Rule = (c) => {
+  const closed = closedTasks(c, true);
+  const skipped = closed.filter((t) => t.skipped).length;
+  const postponed = closed.filter((t) => t.postponed).length;
+  const total = skipped + postponed;
+  if (total < 10) return null;
+  const share = postponed / total;
+  if (share >= 0.65)
+    return { id: "verschoben.vs-ueberspringen", topic: "uebersprungen", title: "Du gibst Aufgaben ungern auf", text: `Was du an einem Tag nicht schaffst, verschiebst du in ${pct(share)} der Fälle auf später – nur ${pct(1 - share)} überspringst du bewusst.`, weight: 0.45 };
+  if (share <= 0.35)
+    return { id: "verschoben.vs-ueberspringen", topic: "uebersprungen", title: "Du lässt los, statt aufzuschieben", text: `Was du an einem Tag nicht schaffst, überspringst du in ${pct(1 - share)} der Fälle bewusst – nur ${pct(share)} schiebst du auf später.`, weight: 0.45 };
+  return null;
+};
+
+const postponeTarget: Rule = (c) => {
+  const list = c.postponed.filter((p) => p.from < c.today);
+  if (list.length < 10) return null;
+  const next = list.filter((p) => p.to === addDays(p.from, 1)).length / list.length;
+  const general = list.filter((p) => p.to === null).length / list.length;
+  if (next >= 0.6)
+    return { id: "verschoben.ziel", topic: "uebersprungen", title: "Morgen ist auch noch ein Tag", text: `${pct(next)} deiner Verschiebungen gehen auf den nächsten Tag${general >= 0.05 ? `, ${pct(general)} in die allgemeinen Aufgaben` : ""}.`, weight: 0.3 };
+  if (general >= 0.3)
+    return { id: "verschoben.ziel", topic: "uebersprungen", title: "Ab in „Allgemein“", text: `${pct(general)} deiner Verschiebungen landen ohne festen Tag in den allgemeinen Aufgaben.`, weight: 0.35 };
+  return { id: "verschoben.ziel", topic: "uebersprungen", title: "Mit Abstand verschoben", text: `Nur ${pct(next)} deiner Verschiebungen gehen auf den nächsten Tag – meist planst du sie gezielt weiter weg.`, weight: 0.3 };
+};
+
+// ---------------------------------------------------------------------------
+// Stimmung (nur die 1–5-Bewertung, der Notiztext wird nie ausgewertet)
+// ---------------------------------------------------------------------------
+
+const MOOD_WORD = ["", "schlecht", "eher schlecht", "okay", "gut", "sehr gut"];
+const moodDays = (c: Ctx) => [...c.moods.entries()].filter(([d]) => d < c.today || d === c.today);
+
+const moodQuote: Rule = (c) => {
+  const items = (cond: (m: number) => boolean) =>
+    moodDays(c).filter(([d, m]) => cond(m) && plannedOn(c, d) > 0).flatMap(([d]) => c.closedDays.get(d) ?? []);
+  const dayCount = (cond: (m: number) => boolean) => moodDays(c).filter(([d, m]) => cond(m) && plannedOn(c, d) > 0).length;
+  if (dayCount((m) => m >= 4) < 4) return null;
+  const lowCond = dayCount((m) => m <= 2) >= 4 ? (m: number) => m <= 2 : (m: number) => m <= 3;
+  if (dayCount(lowCond) < 4) return null;
+  const a = rate(items((m) => m >= 4));
+  const b = rate(items(lowCond));
+  const lowLabel = lowCond(3) ? "an mittelmäßigen und schlechten" : "an schlechten";
+  if (Math.abs(a - b) < 0.08)
+    return { id: "stimmung.quote", topic: "stimmung", title: "Stimmung und Erfolg unabhängig", text: `Ob gute oder schlechte Laune – du schaffst etwa gleich viel (${pct(a)} bzw. ${pct(b)}).`, weight: 0.4 };
+  return a > b
+    ? { id: "stimmung.quote", topic: "stimmung", title: "Gute Tage, starke Tage", text: `An Tagen mit guter Stimmung schaffst du ${pct(a)} deiner Vorhaben, ${lowLabel} Tagen ${pct(b)}. Beides hängt bei dir eng zusammen.`, weight: clamp(0.5 + (a - b)) }
+    : { id: "stimmung.quote", topic: "stimmung", title: "Du ziehst durch – auch wenn's schwer ist", text: `${cap(lowLabel)} Tagen schaffst du sogar ${pct(b)}, an guten ${pct(a)}.`, weight: 0.55 };
+};
+
+const moodWeekday: Rule = (c) => {
+  const by = Array.from({ length: 7 }, () => [] as number[]);
+  moodDays(c).forEach(([d, m]) => by[wdIndex(d)].push(m));
+  const valid = by.map((ms, i) => ({ i, n: ms.length, avg: mean(ms) })).filter((x) => x.n >= 3);
+  if (valid.length < 5) return null;
+  valid.sort((a, b) => b.avg - a.avg);
+  const best = valid[0];
+  const worst = valid[valid.length - 1];
+  if (best.avg - worst.avg < 0.5) return null;
+  return {
+    id: "stimmung.wochentag",
+    topic: "stimmung",
+    title: `${cap(WD_PL[best.i])} geht's dir am besten`,
+    text: `${cap(WD_PL[best.i])} liegt deine Stimmung im Schnitt bei ${num(best.avg)}, ${WD_PL[worst.i]} nur bei ${num(worst.avg)} (Skala 1–5).`,
+    weight: clamp(0.45 + (best.avg - worst.avg) / 4),
+  };
+};
+
+const moodLoad: Rule = (c) => {
+  const days = moodDays(c).filter(([d]) => d < c.today).map(([d, m]) => ({ n: plannedOn(c, d), m }));
+  if (days.length < 12) return null;
+  const med = median(days.map((d) => d.n));
+  const full = days.filter((d) => d.n > med);
+  const calm = days.filter((d) => d.n <= med);
+  if (full.length < 5 || calm.length < 5) return null;
+  const a = mean(full.map((d) => d.m));
+  const b = mean(calm.map((d) => d.m));
+  if (Math.abs(a - b) < 0.35) return null;
+  return a < b
+    ? { id: "stimmung.last", topic: "stimmung", title: "Volle Tage drücken die Stimmung", text: `An Tagen mit mehr als ${int(med)} geplanten Aufgaben liegt deine Stimmung bei Ø ${num(a)}, an ruhigeren bei Ø ${num(b)}.`, weight: clamp(0.45 + (b - a) / 3) }
+    : { id: "stimmung.last", topic: "stimmung", title: "Viel zu tun tut dir gut", text: `An vollen Tagen (mehr als ${int(med)} Aufgaben) ist deine Stimmung sogar besser: Ø ${num(a)} gegenüber ${num(b)} an ruhigen Tagen.`, weight: 0.5 };
+};
+
+const moodRoutine: Rule = (c) => {
+  const out: Insight[] = [];
+  for (const tpl of c.templates) {
+    const doneDates = new Set(c.tasks.filter((t) => t.templateId === tpl.id && t.done && t.date).map((t) => t.date!));
+    const notDates = new Set([
+      ...(c.missedByTpl.get(tpl.id) ?? []),
+      ...c.tasks.filter((t) => t.templateId === tpl.id && t.skipped && t.date).map((t) => t.date!),
+    ]);
+    const withM = [...doneDates].map((d) => c.moods.get(d)).filter((m): m is number => m !== undefined);
+    const without = [...notDates].map((d) => c.moods.get(d)).filter((m): m is number => m !== undefined);
+    if (withM.length < 5 || without.length < 5) continue;
+    const a = mean(withM);
+    const b = mean(without);
+    if (a - b < 0.5) continue;
+    out.push({
+      id: `stimmung.routine.${tpl.id}`,
+      topic: "stimmung",
+      title: `Mit ${tpl.title} geht's dir besser`,
+      text: `An Tagen, an denen du ${q(tpl.title)} erledigst, liegt deine Stimmung bei Ø ${num(a)} – an Tagen ohne bei Ø ${num(b)}.`,
+      weight: clamp(0.5 + (a - b) / 3),
+    });
+  }
+  return out;
+};
+
+const moodTrend: Rule = (c) => {
+  const days = moodDays(c);
+  const recent = days.filter(([d]) => d >= addDays(c.today, -14)).map(([, m]) => m);
+  const before = days.filter(([d]) => d < addDays(c.today, -14) && d >= addDays(c.today, -28)).map(([, m]) => m);
+  if (recent.length < 7 || before.length < 7) return null;
+  const a = mean(recent);
+  const b = mean(before);
+  if (Math.abs(a - b) < 0.4) return null;
+  return a > b
+    ? { id: "stimmung.trend", topic: "stimmung", title: "Es geht bergauf", text: `In den letzten zwei Wochen lag deine Stimmung bei Ø ${num(a)}, in den zwei Wochen davor bei ${num(b)}.`, weight: clamp(0.5 + (a - b) / 3) }
+    : { id: "stimmung.trend", topic: "stimmung", title: "Zuletzt etwas gedrückter", text: `In den letzten zwei Wochen lag deine Stimmung bei Ø ${num(a)}, davor bei ${num(b)}. Vielleicht lohnt sich ein ruhigerer Tag?`, weight: clamp(0.5 + (b - a) / 3) };
+};
+
+const moodBounce: Rule = (c) => {
+  const pairs = moodDays(c)
+    .filter(([, m]) => m <= 2)
+    .map(([d]) => c.moods.get(addDays(d, 1)))
+    .filter((m): m is number => m !== undefined);
+  if (pairs.length < 4) return null;
+  const all = mean(moodDays(c).map(([, m]) => m));
+  const after = mean(pairs);
+  if (after < all - 0.15) return null;
+  return { id: "stimmung.erholung", topic: "stimmung", title: "Du stehst schnell wieder auf", text: `Nach einem schlechten Tag liegt deine Stimmung am nächsten Tag schon wieder bei Ø ${num(after)} – so hoch wie sonst auch (${num(all)}).`, weight: 0.5 };
+};
+
+const moodOverall: Rule = (c) => {
+  const ms = moodDays(c).map(([, m]) => m);
+  if (ms.length < 10) return null;
+  const counts = [1, 2, 3, 4, 5].map((v) => ms.filter((m) => m === v).length);
+  const mode = counts.indexOf(Math.max(...counts)) + 1;
+  return { id: "stimmung.schnitt", topic: "stimmung", title: `Ø Stimmung ${num(mean(ms))}`, text: `An ${plural(ms.length, "Tag", "Tagen")} hast du festgehalten, wie es dir geht – am häufigsten „${MOOD_WORD[mode]}“.`, weight: 0.25 };
 };
 
 // ---------------------------------------------------------------------------
@@ -910,6 +1387,10 @@ const RULES: Rule[] = [
   topCategory, categoryRates, categoryWeekday, categoryTrend,
   recordDay, longestStreak, bestWeek, bestMonth, milestone, daysWithDailo, perfectDays,
   classicTask, subtasksEffect, notesUsage, generalWait, oldestGeneral, oldestOverdue,
+  skipDecision, skipOverall, skipWeekday, skipClassic, skipDuration, skipDifficulty, skipReason, skipCategory,
+  skipVsForgot, skipTiming, skipTrend,
+  postponeClassic, postponeLaterDone, postponeChain, postponeWeekday, postponeVsSkip, postponeTarget,
+  moodQuote, moodWeekday, moodLoad, moodRoutine, moodTrend, moodBounce, moodOverall,
 ];
 
 /** Alle Erkenntnisse, die sich aus den vorhandenen Daten ableiten lassen. */

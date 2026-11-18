@@ -348,6 +348,7 @@ mod tests {
         assert_eq!(db::user_version(&conn).unwrap(), db::SCHEMA_VERSION);
         let t = &repo::list_day(&conn, "2026-11-17").unwrap()[0];
         assert_eq!((t.title.as_str(), t.difficulty), ("Alte Aufgabe", None));
+        assert!(t.done && !t.skipped && t.skip_reason.is_none(), "v1 → v3: Status bleibt, nichts übersprungen");
         let s = repo::get_settings(&conn).unwrap();
         assert_eq!(s["first_use"], "2026-11-01");
         assert_eq!(s["sort_mode"], "manual");

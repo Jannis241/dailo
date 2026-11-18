@@ -31,11 +31,13 @@ Dailo ist eine bewusst einfache To-do-App: kein Kalender, keine Konten, keine Cl
 - **Heute** – alle Aufgaben des Tages mit Fortschritt. Unerledigtes von früheren Tagen holst du mit einem Klick nach heute.
 - **Wochenübersicht** – die nächsten 7 Tage als Leiste. Aufgaben per Drag & Drop auf einen anderen Tag ziehen.
 - **Daily Aufgaben** – Routinen wie „Sport machen“ einmal anlegen, sie erscheinen jeden Tag als eigene Aufgabe. Verpasste werden nicht nachgeholt.
+- **Überspringen** – nicht geschafft und willst es auch nicht mehr machen? Dann überspringst du die Aufgabe bewusst, statt sie zu löschen – auf Wunsch mit Grund (*Keine Zeit*, *Nicht mehr nötig*, …). Sie verschwindet aus der Liste und zählt in der Statistik ehrlich als nicht geschafft – genau wie Aufgaben, die du von einem schon begonnenen Tag auf später schiebst.
+- **Notiz zum Tag** – ein Textfeld pro Tag zum Journaln oder als Erinnerung für einen zukünftigen Tag, dazu optional deine Stimmung mit einem Klick.
 - **Allgemeine Aufgaben** – alles ohne festen Tag. Zum Einplanen auf einen Tag ziehen (wird kopiert, das Original bleibt).
 - **Unteraufgaben, Notizen, Kategorien** mit dezenten Farben.
 - **Schwierigkeit (1–10) und geschätzte Dauer** – optional, mit Sortierung nach Dauer, Schwierigkeit oder Kategorie.
-- **Statistik** – Serien, Erfüllungsquote, Verlauf, Aktivitätskalender, Wochentage, Tageszeiten, Kategorien, Ausblick auf die nächsten 14 Tage.
-- **Erkenntnisse** – jeden Tag ein neuer *Fakt des Tages* über dich (z. B. dein Sweet Spot an Aufgaben pro Tag oder an welchem Wochentag eine Routine am häufigsten ausfällt), dazu alle erkannten Muster auf einen Blick.
+- **Statistik** – Serien, Erfüllungsquote, Übersprungenes & Verschobenes, Stimmung, Verlauf, Aktivitätskalender, Wochentage, Tageszeiten, Kategorien, Ausblick auf die nächsten 14 Tage.
+- **Erkenntnisse** – jeden Tag ein neuer *Fakt des Tages* über dich (z. B. dein Sweet Spot an Aufgaben pro Tag, was du am häufigsten aufschiebst oder ob dir eine Routine gute Laune macht), dazu alle erkannten Muster auf einen Blick.
 - **Hell & Dunkel** (oder automatisch), sechs Akzentfarben, Tastaturkürzel.
 - **Automatische tägliche Sicherungen**, Export und Wiederherstellung.
 
@@ -66,8 +68,8 @@ Danach startet Dailo ganz normal. Die vollständige Bedienungsanleitung steht in
 ## Datenschutz
 
 - **Alles bleibt auf deinem Mac.** Dailo baut keinerlei Netzwerkverbindungen auf – kein Konto, keine Cloud, kein Tracking, keine Absturzberichte. Die Oberfläche darf per Sicherheitsrichtlinie ausschließlich mit dem lokalen Programmteil sprechen.
-- **Keine KI.** Statistiken und Erkenntnisse werden lokal mit festen Rechenregeln aus deinen Aufgaben berechnet.
-- **Datensparsam:** Gespeichert wird nur, was du einträgst, plus wann du Aufgaben erledigst und welche Routinen verpasst wurden (für Quoten und Serien). Gelöschte Inhalte werden in der Datei überschrieben.
+- **Keine KI.** Statistiken und Erkenntnisse werden lokal mit festen Rechenregeln aus deinen Aufgaben berechnet. Deine Tagesnotizen werden nie ausgewertet – nur die Stimmung, wenn du sie angibst.
+- **Datensparsam:** Gespeichert wird nur, was du einträgst (auch Tagesnotizen), plus wann du Aufgaben erledigst, überspringst oder verschiebst und welche Routinen verpasst wurden (für Quoten und Serien). Gelöschte Inhalte werden in der Datei überschrieben.
 - **Du entscheidest**, wie lange der Verlauf (für immer, 1 Jahr, 6 oder 3 Monate) und wie viele Sicherungen aufbewahrt werden.
 
 Speicherort: `~/Library/Application Support/app.dailo.desktop/` (Datenbank `dailo.sqlite` + Ordner `Backups`). Tipp: Mit eingeschaltetem **FileVault** sind die Daten auch bei Verlust des Macs geschützt.

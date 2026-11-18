@@ -1,16 +1,17 @@
 import { CalendarCheck2, Coffee } from "lucide-react";
 import type { ReactNode } from "react";
 import { AddTaskInput } from "../components/AddTaskInput";
+import { DayNote } from "../components/DayNote";
 import { EmptyState } from "../components/Layout";
 import { TaskList } from "../components/TaskList";
 import { api } from "../lib/api";
 import { attempt, useLive, useStore } from "../lib/store";
-import type { Task } from "../lib/types";
+import type { Postponed, Task } from "../lib/types";
 
 interface Props {
   date: string;
   /** Kopfbereich mit Zugriff auf die geladenen Aufgaben (z. B. Fortschritt) */
-  header?: (tasks: Task[]) => ReactNode;
+  header?: (tasks: Task[], postponed: Postponed[]) => ReactNode;
   between?: ReactNode;
 }
 
@@ -18,16 +19,17 @@ interface Props {
 export function DayPanel({ date, header, between }: Props) {
   const today = useStore((s) => s.today);
   const tasks = useLive(() => api.listDay(date), [date]);
+  const postponed = useLive(() => api.listPostponed(date), [date]);
   const templates = useLive(() => api.listTemplates(), []);
   // Für zukünftige Tage: Vorschau der Daily Aufgaben, die dort automatisch entstehen
   const previews = date > today ? (templates ?? []).filter((t) => t.active) : [];
   const isPast = date < today;
 
-  if (!tasks) return <div className="min-h-[200px]" />;
+  if (!tasks || !postponed) return <div className="min-h-[200px]" />;
 
   return (
     <div>
-      {header?.(tasks)}
+      {header?.(tasks, postponed)}
       {between}
       <AddTaskInput
         placeholder={date === today ? "Neue Aufgabe für heute" : "Neue Aufgabe für diesen Tag"}
@@ -37,6 +39,7 @@ export function DayPanel({ date, header, between }: Props) {
         tasks={tasks}
         context="day"
         previews={previews}
+        postponed={postponed}
         doneKey="day"
         empty={
           isPast ? (
@@ -50,6 +53,7 @@ export function DayPanel({ date, header, between }: Props) {
           )
         }
       />
+      <DayNote key={date} date={date} />
     </div>
   );
 }

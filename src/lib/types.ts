@@ -33,7 +33,12 @@ export interface Task {
   difficulty: number | null;
   /** geschätzte Dauer in Minuten */
   durationMin: number | null;
+  /** bewusst nicht gemacht („Übersprungen“) – schließt `done` aus */
+  skipped: boolean;
+  skipReason: SkipReason | null;
 }
+
+export type SkipReason = "time" | "obsolete" | "motivation" | "other";
 
 export interface TemplateSubtask {
   id: number;
@@ -58,6 +63,30 @@ export interface DaySummary {
   date: string;
   total: number;
   done: number;
+  skipped: number;
+  hasNote: boolean;
+}
+
+/** Eine Aufgabe, die von diesem Tag weg verschoben wurde – zählt dort als nicht geschafft. */
+export interface Postponed {
+  taskId: number;
+  title: string;
+  categoryId: number | null;
+  fromDate: string;
+  /** null = in die allgemeinen Aufgaben */
+  toDate: string | null;
+  /** wo die Aufgabe jetzt steht */
+  currentDate: string | null;
+  done: boolean;
+}
+
+export interface DayNote {
+  date: string;
+  text: string;
+  /** 1 (schlecht) – 5 (sehr gut) */
+  mood: number | null;
+  /** vor diesem Tag geschrieben → Erinnerung */
+  writtenAhead: boolean;
 }
 
 export interface BackupInfo {
@@ -89,8 +118,14 @@ export interface DayStat {
   date: string;
   total: number;
   done: number;
+  /** bewusst übersprungen – zählt als nicht geschafft */
+  skipped: number;
+  /** von diesem Tag weg verschoben – zählt als nicht geschafft */
+  postponed: number;
+  mood: number | null;
   dailyTotal: number;
   dailyDone: number;
+  dailySkipped: number;
   missed: number;
   minutesPlanned: number;
   minutesDone: number;
@@ -108,8 +143,19 @@ export interface TemplateStat {
   active: boolean;
   done: number;
   missed: number;
+  /** bewusst ausgelassen (im Gegensatz zu verpasst) */
+  skipped: number;
   currentStreak: number;
   bestStreak: number;
+}
+
+export interface SkipGroup {
+  categoryId: number | null;
+  title: string;
+  skipped: number;
+  postponed: number;
+  /** wie oft insgesamt eingeplant */
+  total: number;
 }
 
 export interface Stats {
@@ -122,17 +168,29 @@ export interface Stats {
   difficulty: number[];
   generalDone: number;
   subtasksDone: number;
+  /** Zeit, nicht mehr nötig, Lust, Anderes, ohne Grund */
+  skipReasons: number[];
+  skippedCategories: SkipGroup[];
+  skippedTitles: SkipGroup[];
+  postponedTotal: number;
+  postponedLaterDone: number;
+  postponedToGeneral: number;
   generalOpen: number;
   overdueOpen: number;
   activeTemplates: number;
 }
 
 export interface FactTask {
+  id: number;
   date: string | null;
   daily: boolean;
   done: boolean;
   /** lokale Zeit „YYYY-MM-DD HH:MM“ */
   doneAt: string | null;
+  skipped: boolean;
+  /** lokale Zeit „YYYY-MM-DD HH:MM“ */
+  skippedAt: string | null;
+  skipReason: SkipReason | null;
   created: string;
   difficulty: number | null;
   duration: number | null;
@@ -149,4 +207,19 @@ export interface InsightData {
   firstUse: string;
   tasks: FactTask[];
   missed: { date: string; templateId: number | null }[];
+  postponed: FactPostponed[];
+  /** nur die Stimmung – der Notiztext wird nie ausgewertet */
+  moods: { date: string; mood: number }[];
+}
+
+export interface FactPostponed {
+  taskId: number;
+  from: string;
+  to: string | null;
+  title: string;
+  categoryId: number | null;
+  difficulty: number | null;
+  duration: number | null;
+  created: string;
+  done: boolean;
 }

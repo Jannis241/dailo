@@ -73,7 +73,7 @@ export function WeekView() {
           >
             <DayPanel
               date={selected}
-              header={(tasks) => (
+              header={(tasks, postponed) => (
                 <div className="mb-4 flex items-end justify-between gap-4">
                   <div className="min-w-0">
                     <h2 className="truncate text-[19px] font-semibold tracking-[-0.01em]">{formatLong(selected, today)}</h2>
@@ -81,7 +81,15 @@ export function WeekView() {
                       {isNamed ? rel : diffDays(today, selected) > 0 ? `in ${diffDays(today, selected)} Tagen` : `vor ${-diffDays(today, selected)} Tagen`}
                     </div>
                   </div>
-                  {tasks.length > 0 && <ProgressRing done={tasks.filter((t) => t.done).length} total={tasks.length} size={36} />}
+                  {tasks.length + postponed.length > 0 && (
+                    <ProgressRing
+                      done={tasks.filter((t) => t.done).length}
+                      skipped={tasks.filter((t) => t.skipped).length}
+                      postponed={postponed.length}
+                      total={tasks.length}
+                      size={36}
+                    />
+                  )}
                 </div>
               )}
             />

@@ -3,7 +3,7 @@ import { buckets, granularityFor, heatmap, isActive, isDailyPerfect, isPerfect, 
 import type { DayStat, Stats } from "./types";
 
 const day = (date: string, p: Partial<DayStat> = {}): DayStat => ({
-  date, total: 0, done: 0, dailyTotal: 0, dailyDone: 0, missed: 0, minutesPlanned: 0, minutesDone: 0, ...p,
+  date, total: 0, done: 0, skipped: 0, postponed: 0, mood: null, dailyTotal: 0, dailyDone: 0, dailySkipped: 0, missed: 0, minutesPlanned: 0, minutesDone: 0, ...p,
 });
 
 const TODAY = "2026-11-18"; // Mittwoch
@@ -11,7 +11,8 @@ const TODAY = "2026-11-18"; // Mittwoch
 function stats(days: DayStat[], extra: Partial<Stats> = {}): Stats {
   return {
     today: TODAY, firstUse: "2026-11-01", days, categories: [], templates: [], hours: Array(24).fill(0),
-    difficulty: Array(10).fill(0), generalDone: 0, subtasksDone: 0, generalOpen: 0, overdueOpen: 0, activeTemplates: 0, ...extra,
+    difficulty: Array(10).fill(0), generalDone: 0, subtasksDone: 0, skipReasons: [0, 0, 0, 0, 0], skippedCategories: [],
+    skippedTitles: [], postponedTotal: 0, postponedLaterDone: 0, postponedToGeneral: 0, generalOpen: 0, overdueOpen: 0, activeTemplates: 0, ...extra,
   };
 }
 
@@ -83,6 +84,37 @@ describe("Verlauf", () => {
   it("Tage lückenlos", () => {
     const b = buckets(days, "2026-11-16", "2026-11-18", "day");
     expect(b.map((x) => [x.done, x.open])).toEqual([[2, 2], [0, 0], [1, 0]]);
+  });
+
+  it("Übersprungenes ist ein eigener Teil – weder erledigt noch offen geblieben", () => {
+    const d = [day("2026-11-16", { total: 4, done: 1, skipped: 2, missed: 1 })];
+    const b = buckets(d, "2026-11-16", "2026-11-16", "day");
+    expect([b[0].done, b[0].skipped, b[0].open]).toEqual([1, 2, 2]);
+    expect(weekdayProfile(d, "2026-11-16", "2026-11-16")[0].avgSkipped).toBe(2);
+  });
+
+  it("Verschieben zählt am ursprünglichen Tag als nicht geschafft", () => {
+    const d = [day("2026-11-16", { total: 1, done: 1, postponed: 1, mood: 4 }), day("2026-11-17", { total: 1, done: 1, mood: 2 })];
+    const s = summarize(stats(d), "2026-11-16");
+    expect(s.planned).toBe(3);
+    expect(s.rate).toBeCloseTo(2 / 3);
+    expect(s.skipRate).toBeCloseTo(1 / 3);
+    expect(s.postponed).toBe(1);
+    expect(s.perfectDays).toBe(1);
+    expect(s.avgMood).toBe(3);
+    const b = buckets(d, "2026-11-16", "2026-11-16", "day")[0];
+    expect([b.done, b.skipped, b.postponed, b.open]).toEqual([1, 1, 1, 0]);
+  });
+
+  it("Übersprungen senkt die Quote und verhindert einen perfekten Tag", () => {
+    const d = [day("2026-11-16", { total: 2, done: 1, skipped: 1 }), day("2026-11-17", { total: 2, done: 2 })];
+    const s = summarize(stats(d), "2026-11-16");
+    expect(s.rate).toBe(0.75);
+    expect(s.skipped).toBe(1);
+    expect(s.skipRate).toBe(0.25);
+    expect(s.perfectDays).toBe(1);
+    expect(isPerfect(d[0])).toBe(false);
+    expect(isDailyPerfect(day("x", { dailyTotal: 1, dailyDone: 0, dailySkipped: 1 }))).toBe(false);
   });
 
   it("Wochen beginnen montags, Monate", () => {

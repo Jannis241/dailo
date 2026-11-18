@@ -1,5 +1,5 @@
 import { useDndContext, useDroppable } from "@dnd-kit/core";
-import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, NotebookPen } from "lucide-react";
 import { motion } from "motion/react";
 import { useRef, useState } from "react";
 import { dayOfMonth, monthShort, range, weekdayShort } from "../lib/dates";
@@ -125,6 +125,8 @@ function DayCell({
   const blocked = dragging && (dragging.kind === "daily" || dragging.date === date);
   const total = summary?.total ?? 0;
   const done = summary?.done ?? 0;
+  // übersprungen = nichts mehr offen (aber nicht erledigt)
+  const open = total - done - (summary?.skipped ?? 0);
 
   return (
     <button
@@ -132,7 +134,7 @@ function DayCell({
       type="button"
       onClick={() => onSelect(date)}
       aria-pressed={selected}
-      aria-label={`${weekdayShort(date)} ${dayOfMonth(date)}. ${monthShort(date)}${total ? `, ${total - done} offen` : ""}`}
+      aria-label={`${weekdayShort(date)} ${dayOfMonth(date)}. ${monthShort(date)}${total ? `, ${open} offen` : ""}${summary?.hasNote ? ", mit Notiz" : ""}`}
       className={`relative flex min-w-0 flex-col items-center justify-center rounded-xl border transition-[background-color,border-color,transform,box-shadow] duration-150 ${
         compact ? "h-[62px]" : "h-[74px]"
       } ${
@@ -152,6 +154,15 @@ function DayCell({
           transition={{ duration: 0.22, ease: [0.25, 0.8, 0.3, 1] }}
         />
       )}
+      {summary?.hasNote && (
+        <NotebookPen
+          size={compact ? 9 : 10}
+          strokeWidth={2.2}
+          aria-hidden
+          data-testid="note-marker"
+          className={`absolute right-1.5 top-1.5 ${selected ? "text-accent-text" : "text-ink-3"}`}
+        />
+      )}
       <span className={`text-[11px] font-medium uppercase tracking-wide ${isToday ? "text-accent-text" : "text-ink-3"}`}>
         {isToday ? "Heute" : weekdayShort(date)}
       </span>
@@ -160,10 +171,10 @@ function DayCell({
       </span>
       <span className="flex h-3 items-center gap-[3px]">
         {total > 0 ? (
-          total === done ? (
+          open <= 0 ? (
             <span className="text-[10px] font-medium text-success">✓ {done}</span>
           ) : (
-            Array.from({ length: Math.min(total - done, 4) }, (_, i) => (
+            Array.from({ length: Math.min(open, 4) }, (_, i) => (
               <span key={i} className={`size-[5px] rounded-full ${isToday || selected ? "bg-accent" : "bg-ink-3"}`} />
             ))
           )

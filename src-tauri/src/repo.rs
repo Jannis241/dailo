@@ -7,6 +7,15 @@
 //! * **Kopieren** (`copy_task_to_day`) erzeugt eine neue, unabhängige Aufgabe;
 //!   das Original bleibt unverändert bestehen.
 //!
+//! * **Überspringen** (`skip_tasks`) markiert eine Aufgabe als bewusst nicht
+//!   gemacht. Sie verschwindet aus „offen“, bleibt aber für Statistiken erhalten
+//!   und zählt dort ehrlich als nicht geschafft. Erledigt und übersprungen
+//!   schließen sich gegenseitig aus.
+//!
+//! * Wird eine Aufgabe von einem schon begonnenen Tag (heute oder früher)
+//!   **weg verschoben**, wird das in `postponements` festgehalten: an diesem Tag
+//!   zählt sie als nicht geschafft, auch wenn sie später erledigt wird.
+//!
 //! Daily-Vorlagen (`daily_templates`) sind Vorlagen. Für jeden Tag wird aus jeder
 //! aktiven Vorlage genau eine eigenständige Aufgabe (`kind = 'daily'`) erzeugt.
 
@@ -70,7 +79,8 @@ fn not_found() -> AppError {
 fn query_tasks(conn: &Connection, filter: &str, p: &[&dyn ToSql]) -> AppResult<Vec<Task>> {
     let sql = format!(
         "SELECT t.id, t.title, t.notes, t.category_id, t.date, t.done, t.position, t.kind,
-                t.template_id, t.source_task_id, t.difficulty, t.duration_min
+                t.template_id, t.source_task_id, t.difficulty, t.duration_min,
+                t.skipped_at IS NOT NULL, t.skip_reason
          FROM tasks t
          WHERE t.deleted_at IS NULL AND ({filter})
          ORDER BY t.date, t.position, t.id"
@@ -93,6 +103,8 @@ fn query_tasks(conn: &Connection, filter: &str, p: &[&dyn ToSql]) -> AppResult<V
                 planned_dates: Vec::new(),
                 difficulty: r.get(10)?,
                 duration_min: r.get(11)?,
+                skipped: r.get(12)?,
+                skip_reason: r.get(13)?,
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -159,12 +171,12 @@ pub fn list_general(conn: &Connection) -> AppResult<Vec<Task>> {
     query_tasks(conn, "t.date IS NULL", &[])
 }
 
-/// Unerledigte manuelle Aufgaben vergangener Tage.
+/// Unerledigte (und nicht übersprungene) manuelle Aufgaben vergangener Tage.
 pub fn list_overdue(conn: &Connection, today: &str) -> AppResult<Vec<Task>> {
     check_date(today)?;
     query_tasks(
         conn,
-        "t.kind = 'manual' AND t.done = 0 AND t.date IS NOT NULL AND t.date < ?1",
+        "t.kind = 'manual' AND t.done = 0 AND t.skipped_at IS NULL AND t.date IS NOT NULL AND t.date < ?1",
         &[&today],
     )
 }
@@ -173,15 +185,22 @@ pub fn day_summaries(conn: &Connection, from: &str, to: &str) -> AppResult<Vec<D
     check_date(from)?;
     check_date(to)?;
     let mut stmt = conn.prepare(
-        "SELECT date, COUNT(*), COALESCE(SUM(done), 0) FROM tasks
-         WHERE deleted_at IS NULL AND date BETWEEN ?1 AND ?2
-         GROUP BY date ORDER BY date",
+        "SELECT d.date,
+                (SELECT COUNT(*) FROM tasks t WHERE t.deleted_at IS NULL AND t.date = d.date),
+                (SELECT COALESCE(SUM(t.done), 0) FROM tasks t WHERE t.deleted_at IS NULL AND t.date = d.date),
+                (SELECT COALESCE(SUM(t.skipped_at IS NOT NULL), 0) FROM tasks t WHERE t.deleted_at IS NULL AND t.date = d.date),
+                EXISTS(SELECT 1 FROM day_notes n WHERE n.date = d.date)
+         FROM (SELECT date FROM tasks WHERE deleted_at IS NULL AND date BETWEEN ?1 AND ?2
+               UNION SELECT date FROM day_notes WHERE date BETWEEN ?1 AND ?2) d
+         ORDER BY d.date",
     )?;
     let rows = stmt.query_map([from, to], |r| {
         Ok(DaySummary {
             date: r.get(0)?,
             total: r.get(1)?,
             done: r.get(2)?,
+            skipped: r.get(3)?,
+            has_note: r.get(4)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -285,14 +304,97 @@ pub fn set_task_category(conn: &Connection, id: i64, category_id: Option<i64>) -
     )
 }
 
+/// Abhaken (oder wieder öffnen). Eine übersprungene Aufgabe, die abgehakt
+/// wird, gilt danach als erledigt – nicht mehr als übersprungen.
 pub fn set_task_done(conn: &Connection, id: i64, done: bool) -> AppResult<()> {
     let now = now();
     let done_at: Option<&str> = if done { Some(&now) } else { None };
     touch_task(
         conn,
-        "UPDATE tasks SET done = ?1, done_at = ?2, updated_at = ?3 WHERE id = ?4 AND deleted_at IS NULL",
+        "UPDATE tasks SET done = ?1, done_at = ?2, updated_at = ?3,
+                skipped_at = CASE WHEN ?1 THEN NULL ELSE skipped_at END,
+                skip_reason = CASE WHEN ?1 THEN NULL ELSE skip_reason END
+         WHERE id = ?4 AND deleted_at IS NULL",
         &[&done, &done_at, &now, &id],
     )
+}
+
+pub const SKIP_REASONS: &[&str] = &["time", "obsolete", "motivation", "other"];
+
+fn check_reason(reason: Option<&str>) -> AppResult<()> {
+    match reason {
+        Some(r) if !SKIP_REASONS.contains(&r) => Err(AppError::msg("Unbekannter Grund.")),
+        _ => Ok(()),
+    }
+}
+
+/// **Überspringt** Aufgaben: bewusst nicht gemacht, aber nicht gelöscht.
+/// Erlaubt für Tagesaufgaben von heute und früheren Tagen (auch Daily
+/// Aufgaben von heute). Allgemeine Aufgaben und zukünftige Tage sind
+/// ausgeschlossen. Alles oder nichts: bei einem Fehler bleibt alles unverändert.
+pub fn skip_tasks(conn: &mut Connection, ids: &[i64], reason: Option<&str>, today: &str) -> AppResult<()> {
+    check_date(today)?;
+    check_reason(reason)?;
+    let tx = conn.transaction()?;
+    let now = now();
+    for &id in ids {
+        let task = get_task(&tx, id)?;
+        match task.date.as_deref() {
+            None => {
+                return Err(AppError::msg(
+                    "Allgemeine Aufgaben können nicht übersprungen werden – lösche sie, wenn du sie nicht mehr brauchst.",
+                ))
+            }
+            Some(d) if d > today => {
+                return Err(AppError::msg(
+                    "Aufgaben an zukünftigen Tagen können nicht übersprungen werden – lösche oder verschiebe sie stattdessen.",
+                ))
+            }
+            _ => {}
+        }
+        if task.skipped {
+            // schon übersprungen: höchstens den Grund nachtragen
+            if reason.is_some() {
+                tx.execute("UPDATE tasks SET skip_reason = ?1 WHERE id = ?2", params![reason, id])?;
+            }
+            continue;
+        }
+        tx.execute(
+            "UPDATE tasks SET done = 0, done_at = NULL, skipped_at = ?1, skip_reason = ?2, updated_at = ?1
+             WHERE id = ?3",
+            params![now, reason, id],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Macht das Überspringen rückgängig – die Aufgaben sind wieder offen.
+pub fn unskip_tasks(conn: &mut Connection, ids: &[i64]) -> AppResult<()> {
+    let tx = conn.transaction()?;
+    let now = now();
+    for &id in ids {
+        get_task(&tx, id)?;
+        tx.execute(
+            "UPDATE tasks SET skipped_at = NULL, skip_reason = NULL, updated_at = ?1 WHERE id = ?2",
+            params![now, id],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Ändert (oder entfernt) den Grund einer übersprungenen Aufgabe.
+pub fn set_skip_reason(conn: &Connection, id: i64, reason: Option<&str>) -> AppResult<()> {
+    check_reason(reason)?;
+    if conn.execute(
+        "UPDATE tasks SET skip_reason = ?1 WHERE id = ?2 AND deleted_at IS NULL AND skipped_at IS NOT NULL",
+        params![reason, id],
+    )? == 0
+    {
+        return Err(AppError::msg("Diese Aufgabe ist nicht übersprungen."));
+    }
+    Ok(())
 }
 
 fn check_effort(difficulty: Option<i64>, duration_min: Option<i64>) -> AppResult<()> {
@@ -351,7 +453,14 @@ pub fn purge_deleted(conn: &Connection) -> AppResult<usize> {
 
 /// **Verschiebt** eine Aufgabe auf einen anderen Tag (oder mit `None` in die
 /// allgemeinen Aufgaben). Es entsteht keine Kopie; alle Inhalte bleiben erhalten.
-pub fn move_task(conn: &Connection, id: i64, date: Option<&str>) -> AppResult<Task> {
+///
+/// Wird eine offene Aufgabe von heute oder einem vergangenen Tag weg
+/// verschoben, zählt sie dort als nicht geschafft (`postponements`). Wer
+/// zukünftige Tage umplant, plant nur – das zählt nicht. Kommt eine Aufgabe auf
+/// einen Tag zurück, von dem sie verschoben wurde (z. B. „Rückgängig“), wird
+/// der Eintrag wieder entfernt.
+pub fn move_task(conn: &Connection, id: i64, date: Option<&str>, today: &str) -> AppResult<Task> {
+    check_date(today)?;
     if let Some(d) = date {
         check_date(d)?;
     }
@@ -365,11 +474,102 @@ pub fn move_task(conn: &Connection, id: i64, date: Option<&str>) -> AppResult<Ta
         return Ok(task);
     }
     let pos = insert_position(conn, date)?;
+    if let Some(from) = task.date.as_deref() {
+        if from <= today && !task.done {
+            conn.execute(
+                "INSERT INTO postponements (task_id, from_date, to_date, created_at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(task_id, from_date) DO UPDATE SET to_date = excluded.to_date",
+                params![id, from, date, now()],
+            )?;
+        }
+    }
+    if let Some(to) = date {
+        conn.execute("DELETE FROM postponements WHERE task_id = ?1 AND from_date = ?2", params![id, to])?;
+    }
+    // Wer eine übersprungene Aufgabe verschiebt, will sie doch machen → wieder offen
     conn.execute(
-        "UPDATE tasks SET date = ?1, position = ?2, updated_at = ?3 WHERE id = ?4",
+        "UPDATE tasks SET date = ?1, position = ?2, updated_at = ?3, skipped_at = NULL, skip_reason = NULL
+         WHERE id = ?4",
         params![date, pos, now(), id],
     )?;
     get_task(conn, id)
+}
+
+/// Aufgaben, die von diesem Tag weg verschoben wurden.
+pub fn list_postponed(conn: &Connection, date: &str) -> AppResult<Vec<Postponed>> {
+    check_date(date)?;
+    let mut stmt = conn.prepare(
+        "SELECT p.task_id, t.title, t.category_id, p.from_date, p.to_date, t.date, t.done
+         FROM postponements p JOIN tasks t ON t.id = p.task_id
+         WHERE p.from_date = ?1 AND t.deleted_at IS NULL
+         ORDER BY p.created_at, p.id",
+    )?;
+    let rows = stmt.query_map([date], |r| {
+        Ok(Postponed {
+            task_id: r.get(0)?,
+            title: r.get(1)?,
+            category_id: r.get(2)?,
+            from_date: r.get(3)?,
+            to_date: r.get(4)?,
+            current_date: r.get(5)?,
+            done: r.get(6)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+// ---------------------------------------------------------------------------
+// Tagesnotiz & Stimmung
+// ---------------------------------------------------------------------------
+
+pub fn get_day_note(conn: &Connection, date: &str) -> AppResult<Option<DayNote>> {
+    use rusqlite::OptionalExtension;
+    check_date(date)?;
+    Ok(conn
+        .query_row(
+            "SELECT date, text, mood, date(created_at, 'localtime') < date FROM day_notes WHERE date = ?1",
+            [date],
+            |r| Ok(DayNote { date: r.get(0)?, text: r.get(1)?, mood: r.get(2)?, written_ahead: r.get(3)? }),
+        )
+        .optional()?)
+}
+
+/// Leere Notiz ohne Stimmung = kein Eintrag (nichts Unnötiges speichern).
+fn upsert_day_note(conn: &Connection, date: &str, text: Option<&str>, mood: Option<Option<i64>>) -> AppResult<()> {
+    let now = now();
+    conn.execute(
+        "INSERT INTO day_notes (date, text, mood, created_at, updated_at) VALUES (?1, COALESCE(?2, ''), ?3, ?4, ?4)
+         ON CONFLICT(date) DO UPDATE SET
+            text = COALESCE(?2, text),
+            mood = CASE WHEN ?5 THEN ?3 ELSE mood END,
+            updated_at = ?4",
+        params![date, text, mood.flatten(), now, mood.is_some()],
+    )?;
+    conn.execute("DELETE FROM day_notes WHERE date = ?1 AND trim(text) = '' AND mood IS NULL", [date])?;
+    Ok(())
+}
+
+pub fn set_day_note_text(conn: &Connection, date: &str, text: &str) -> AppResult<()> {
+    check_date(date)?;
+    if text.chars().count() > 100_000 {
+        return Err(AppError::msg("Die Notiz ist zu lang."));
+    }
+    upsert_day_note(conn, date, Some(text), None)
+}
+
+/// Stimmung 1–5 (oder entfernen). Nur für heute und vergangene Tage.
+pub fn set_day_mood(conn: &Connection, date: &str, mood: Option<i64>, today: &str) -> AppResult<()> {
+    check_date(date)?;
+    check_date(today)?;
+    if date > today {
+        return Err(AppError::msg("Die Stimmung kannst du erst an diesem Tag festhalten."));
+    }
+    if let Some(m) = mood {
+        if !(1..=5).contains(&m) {
+            return Err(AppError::msg("Ungültige Stimmung."));
+        }
+    }
+    upsert_day_note(conn, date, None, Some(mood))
 }
 
 /// **Kopiert** eine Aufgabe (z. B. eine allgemeine Aufgabe) auf einen Tag.
@@ -733,15 +933,16 @@ fn generate_for_date(conn: &Connection, date: &str, only: Option<i64>) -> AppRes
 pub fn ensure_day(conn: &mut Connection, today: &str) -> AppResult<usize> {
     check_date(today)?;
     let tx = conn.transaction()?;
-    // Für die Statistik festhalten, dass sie verpasst wurden (nur Titel/Kategorie)
+    // Für die Statistik festhalten, dass sie verpasst wurden (nur Titel/Kategorie).
+    // Bewusst übersprungene Dailys sind nicht „verpasst“ – sie bleiben als solche erhalten.
     tx.execute(
         "INSERT INTO missed_dailies (date, template_id, title, category_id)
          SELECT date, template_id, title, category_id FROM tasks
-         WHERE kind = 'daily' AND done = 0 AND date < ?1 AND deleted_at IS NULL",
+         WHERE kind = 'daily' AND done = 0 AND skipped_at IS NULL AND date < ?1 AND deleted_at IS NULL",
         [today],
     )?;
     tx.execute(
-        "DELETE FROM tasks WHERE kind = 'daily' AND done = 0 AND date < ?1",
+        "DELETE FROM tasks WHERE kind = 'daily' AND done = 0 AND skipped_at IS NULL AND date < ?1",
         [today],
     )?;
     let created = generate_for_date(&tx, today, None)?;
@@ -915,28 +1116,35 @@ fn retention_cutoff(today: &str, days: i64) -> AppResult<String> {
     Ok((d - chrono::Duration::days(days)).format("%Y-%m-%d").to_string())
 }
 
+/// Abgeschlossen = erledigt oder übersprungen.
+const FINISHED: &str = "(done = 1 OR skipped_at IS NOT NULL)";
+
 /// Wie viele Einträge würden bei dieser Aufbewahrungsdauer gelöscht?
-/// Gelöscht wird nur Vergangenes, das erledigt ist (offene Aufgaben nie).
+/// Gelöscht wird nur Vergangenes, das erledigt oder übersprungen ist (offene Aufgaben nie).
 pub fn retention_preview(conn: &Connection, today: &str, days: i64) -> AppResult<i64> {
     let cutoff = retention_cutoff(today, days)?;
     Ok(conn.query_row(
-        "SELECT (SELECT COUNT(*) FROM tasks WHERE done = 1 AND
+        &format!("SELECT (SELECT COUNT(*) FROM day_notes WHERE date < ?1)
+              + (SELECT COUNT(*) FROM tasks WHERE {FINISHED} AND
                    COALESCE(date, date(done_at, 'localtime')) < ?1)
-              + (SELECT COUNT(*) FROM missed_dailies WHERE date < ?1)",
+              + (SELECT COUNT(*) FROM missed_dailies WHERE date < ?1)"),
         [&cutoff],
         |r| r.get(0),
     )?)
 }
 
-/// Löscht erledigte Aufgaben und Statistik-Einträge, die älter als `days` Tage sind.
-/// Offene Aufgaben bleiben immer erhalten.
+/// Löscht erledigte und übersprungene Aufgaben, Statistik-Einträge und
+/// Tagesnotizen, die älter als `days` Tage sind. Offene Aufgaben bleiben immer
+/// erhalten, Notizen für zukünftige Tage ebenso.
 pub fn apply_retention(conn: &Connection, today: &str, days: i64) -> AppResult<usize> {
     let cutoff = retention_cutoff(today, days)?;
     let mut n = conn.execute(
-        "DELETE FROM tasks WHERE done = 1 AND COALESCE(date, date(done_at, 'localtime')) < ?1",
+        &format!("DELETE FROM tasks WHERE {FINISHED} AND COALESCE(date, date(done_at, 'localtime')) < ?1"),
         [&cutoff],
     )?;
     n += conn.execute("DELETE FROM missed_dailies WHERE date < ?1", [&cutoff])?;
+    n += conn.execute("DELETE FROM day_notes WHERE date < ?1", [&cutoff])?;
+    conn.execute("DELETE FROM postponements WHERE from_date < ?1", [&cutoff])?;
     conn.execute("DELETE FROM daily_generations WHERE date < ?1", [&cutoff])?;
     Ok(n)
 }
@@ -984,7 +1192,8 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
     let mut stmt = conn.prepare(
         "SELECT date, COUNT(*), COALESCE(SUM(done), 0),
                 COALESCE(SUM(kind = 'daily'), 0), COALESCE(SUM(kind = 'daily' AND done = 1), 0),
-                COALESCE(SUM(duration_min), 0), COALESCE(SUM(CASE WHEN done = 1 THEN duration_min END), 0)
+                COALESCE(SUM(duration_min), 0), COALESCE(SUM(CASE WHEN done = 1 THEN duration_min END), 0),
+                COALESCE(SUM(skipped_at IS NOT NULL), 0), COALESCE(SUM(kind = 'daily' AND skipped_at IS NOT NULL), 0)
          FROM tasks WHERE deleted_at IS NULL AND date IS NOT NULL AND date <= ?1
          GROUP BY date",
     )?;
@@ -993,8 +1202,12 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
             date: r.get(0)?,
             total: r.get(1)?,
             done: r.get(2)?,
+            skipped: r.get(7)?,
+            postponed: 0,
+            mood: None,
             daily_total: r.get(3)?,
             daily_done: r.get(4)?,
+            daily_skipped: r.get(8)?,
             missed: 0,
             minutes_planned: r.get(5)?,
             minutes_done: r.get(6)?,
@@ -1009,6 +1222,23 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
         days.entry(date.clone())
             .or_insert_with(|| DayStat { date, ..Default::default() })
             .missed = n;
+    }
+    let mut stmt = conn.prepare(
+        "SELECT p.from_date, COUNT(*) FROM postponements p JOIN tasks t ON t.id = p.task_id
+         WHERE t.deleted_at IS NULL GROUP BY p.from_date",
+    )?;
+    for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+        let (date, n) = row?;
+        days.entry(date.clone())
+            .or_insert_with(|| DayStat { date, ..Default::default() })
+            .postponed = n;
+    }
+    let mut stmt = conn.prepare("SELECT date, mood FROM day_notes WHERE mood IS NOT NULL AND date <= ?1")?;
+    for row in stmt.query_map([today], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+        let (date, m) = row?;
+        days.entry(date.clone())
+            .or_insert_with(|| DayStat { date, ..Default::default() })
+            .mood = Some(m);
     }
 
     // Erledigt im Zeitraum: Tagesaufgaben nach Tag, allgemeine nach Erledigt-Datum
@@ -1062,6 +1292,56 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
         [from, today],
         |r| r.get(0),
     )?;
+    // Übersprungen im Zeitraum (immer einem Tag zugeordnet)
+    const SKIPPED_IN_RANGE: &str = "deleted_at IS NULL AND skipped_at IS NOT NULL AND date BETWEEN ?1 AND ?2";
+    let mut skip_reasons = vec![0i64; SKIP_REASONS.len() + 1];
+    let mut stmt = conn.prepare(&format!(
+        "SELECT skip_reason, COUNT(*) FROM tasks WHERE {SKIPPED_IN_RANGE} GROUP BY 1"
+    ))?;
+    for row in stmt.query_map([from, today], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)))? {
+        let (reason, n) = row?;
+        let i = reason
+            .and_then(|r| SKIP_REASONS.iter().position(|x| *x == r))
+            .unwrap_or(SKIP_REASONS.len());
+        skip_reasons[i] += n;
+    }
+    // Alles, was im Zeitraum für einen Tag geplant war: Tagesaufgaben + Verschiebungen
+    const PLANNED: &str = "WITH planned AS (
+            SELECT category_id AS cat, title, skipped_at IS NOT NULL AS sk, 0 AS pp
+            FROM tasks WHERE deleted_at IS NULL AND date BETWEEN ?1 AND ?2
+            UNION ALL
+            SELECT t.category_id, t.title, 0, 1
+            FROM postponements p JOIN tasks t ON t.id = p.task_id
+            WHERE t.deleted_at IS NULL AND p.from_date BETWEEN ?1 AND ?2)";
+    // je Kategorie: übersprungen + verschoben / eingeplant
+    let mut stmt = conn.prepare(&format!(
+        "{PLANNED} SELECT cat, SUM(sk), SUM(pp), COUNT(*) FROM planned
+         GROUP BY cat HAVING SUM(sk) + SUM(pp) > 0 ORDER BY SUM(sk) + SUM(pp) DESC"
+    ))?;
+    let skipped_categories = stmt
+        .query_map([from, today], |r| {
+            Ok(SkipGroup { category_id: r.get(0)?, title: String::new(), skipped: r.get(1)?, postponed: r.get(2)?, total: r.get(3)? })
+        })?
+        .collect::<Result<_, _>>()?;
+    // am häufigsten übersprungen/verschoben (gleicher Titel = gleiche Aufgabe)
+    let mut stmt = conn.prepare(&format!(
+        "{PLANNED} SELECT MIN(title), SUM(sk), SUM(pp), COUNT(*), MAX(cat) FROM planned
+         GROUP BY lower(trim(title)) HAVING SUM(sk) + SUM(pp) > 0
+         ORDER BY SUM(sk) + SUM(pp) DESC, COUNT(*) DESC LIMIT 5"
+    ))?;
+    let skipped_titles = stmt
+        .query_map([from, today], |r| {
+            Ok(SkipGroup { title: r.get(0)?, skipped: r.get(1)?, postponed: r.get(2)?, total: r.get(3)?, category_id: r.get(4)? })
+        })?
+        .collect::<Result<_, _>>()?;
+    let (postponed_total, postponed_later_done, postponed_to_general): (i64, i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(t.done), 0), COALESCE(SUM(p.to_date IS NULL), 0)
+         FROM postponements p JOIN tasks t ON t.id = p.task_id
+         WHERE t.deleted_at IS NULL AND p.from_date BETWEEN ?1 AND ?2",
+        [from, today],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+
     let general_open: i64 = conn.query_row(
         "SELECT COUNT(*) FROM tasks WHERE deleted_at IS NULL AND date IS NULL AND done = 0",
         [],
@@ -1069,7 +1349,7 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
     )?;
     let overdue_open: i64 = conn.query_row(
         "SELECT COUNT(*) FROM tasks WHERE deleted_at IS NULL AND kind = 'manual' AND done = 0
-           AND date IS NOT NULL AND date < ?1",
+           AND skipped_at IS NULL AND date IS NOT NULL AND date < ?1",
         [today],
         |r| r.get(0),
     )?;
@@ -1102,12 +1382,19 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
             params![t.id, from, today],
             |r| r.get(0),
         )?;
+        let skipped: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM tasks WHERE template_id = ?1 AND skipped_at IS NOT NULL
+               AND deleted_at IS NULL AND date BETWEEN ?2 AND ?3",
+            params![t.id, from, today],
+            |r| r.get(0),
+        )?;
         templates.push(TemplateStat {
             template_id: t.id,
             title: t.title,
             active: t.active,
             done,
             missed,
+            skipped,
             current_streak,
             best_streak,
         });
@@ -1123,6 +1410,12 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
         difficulty,
         general_done,
         subtasks_done,
+        skip_reasons,
+        skipped_categories,
+        skipped_titles,
+        postponed_total,
+        postponed_later_done,
+        postponed_to_general,
         general_open,
         overdue_open,
         active_templates,
@@ -1135,31 +1428,38 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
 pub fn insight_data(conn: &Connection, today: &str) -> AppResult<InsightData> {
     check_date(today)?;
     let mut stmt = conn.prepare(
-        "SELECT t.date, t.kind = 'daily', t.done,
+        "SELECT t.id, t.date, t.kind = 'daily', t.done,
                 strftime('%Y-%m-%d %H:%M', t.done_at, 'localtime'),
                 COALESCE(date(t.created_at, 'localtime'), t.date, ?1),
                 t.difficulty, t.duration_min, t.category_id, t.template_id, t.title,
                 (SELECT COUNT(*) FROM subtasks s WHERE s.task_id = t.id),
                 (SELECT COALESCE(SUM(s.done), 0) FROM subtasks s WHERE s.task_id = t.id),
-                t.notes <> ''
+                t.notes <> '',
+                t.skipped_at IS NOT NULL,
+                strftime('%Y-%m-%d %H:%M', t.skipped_at, 'localtime'),
+                t.skip_reason
          FROM tasks t WHERE t.deleted_at IS NULL",
     )?;
     let tasks = stmt
         .query_map([today], |r| {
             Ok(FactTask {
-                date: r.get(0)?,
-                daily: r.get(1)?,
-                done: r.get(2)?,
-                done_at: r.get(3)?,
-                created: r.get(4)?,
-                difficulty: r.get(5)?,
-                duration: r.get(6)?,
-                category_id: r.get(7)?,
-                template_id: r.get(8)?,
-                title: r.get(9)?,
-                subtasks: r.get(10)?,
-                subtasks_done: r.get(11)?,
-                notes: r.get(12)?,
+                id: r.get(0)?,
+                date: r.get(1)?,
+                daily: r.get(2)?,
+                done: r.get(3)?,
+                done_at: r.get(4)?,
+                created: r.get(5)?,
+                difficulty: r.get(6)?,
+                duration: r.get(7)?,
+                category_id: r.get(8)?,
+                template_id: r.get(9)?,
+                title: r.get(10)?,
+                subtasks: r.get(11)?,
+                subtasks_done: r.get(12)?,
+                notes: r.get(13)?,
+                skipped: r.get(14)?,
+                skipped_at: r.get(15)?,
+                skip_reason: r.get(16)?,
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -1167,11 +1467,39 @@ pub fn insight_data(conn: &Connection, today: &str) -> AppResult<InsightData> {
     let missed = stmt
         .query_map([], |r| Ok(FactMissed { date: r.get(0)?, template_id: r.get(1)? }))?
         .collect::<Result<_, _>>()?;
+    let mut stmt = conn.prepare(
+        "SELECT p.task_id, p.from_date, p.to_date, t.title, t.category_id, t.difficulty, t.duration_min,
+                COALESCE(date(t.created_at, 'localtime'), p.from_date), t.done
+         FROM postponements p JOIN tasks t ON t.id = p.task_id
+         WHERE t.deleted_at IS NULL ORDER BY p.from_date",
+    )?;
+    let postponed = stmt
+        .query_map([], |r| {
+            Ok(FactPostponed {
+                task_id: r.get(0)?,
+                from: r.get(1)?,
+                to: r.get(2)?,
+                title: r.get(3)?,
+                category_id: r.get(4)?,
+                difficulty: r.get(5)?,
+                duration: r.get(6)?,
+                created: r.get(7)?,
+                done: r.get(8)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    // Nur die Stimmung – der Notiztext wird nie ausgewertet.
+    let mut stmt = conn.prepare("SELECT date, mood FROM day_notes WHERE mood IS NOT NULL AND date <= ?1 ORDER BY date")?;
+    let moods = stmt
+        .query_map([today], |r| Ok(FactMood { date: r.get(0)?, mood: r.get(1)? }))?
+        .collect::<Result<_, _>>()?;
     Ok(InsightData {
         today: today.to_string(),
         first_use: get_setting(conn, "first_use")?.unwrap_or_else(|| today.to_string()),
         tasks,
         missed,
+        postponed,
+        moods,
     })
 }
 
@@ -1269,7 +1597,7 @@ mod tests {
         set_subtask_done(&c, s.id, true).unwrap();
         set_task_done(&c, t.id, true).unwrap();
 
-        let moved = move_task(&c, t.id, Some(THU)).unwrap();
+        let moved = move_task(&c, t.id, Some(THU), WED).unwrap();
         assert_eq!(moved.id, t.id);
         assert!(list_day(&c, WED).unwrap().is_empty());
         let thu = list_day(&c, THU).unwrap();
@@ -1282,7 +1610,7 @@ mod tests {
         assert_eq!(total, 1);
 
         // in die allgemeinen Aufgaben und zurück
-        move_task(&c, t.id, None).unwrap();
+        move_task(&c, t.id, None, WED).unwrap();
         assert_eq!(list_general(&c).unwrap().len(), 1);
         assert!(list_day(&c, THU).unwrap().is_empty());
     }
@@ -1293,7 +1621,7 @@ mod tests {
         create_task(&c, "A", Some(THU), None).unwrap();
         create_task(&c, "B", Some(THU), None).unwrap();
         let x = create_task(&c, "X", Some(WED), None).unwrap();
-        move_task(&c, x.id, Some(THU)).unwrap();
+        move_task(&c, x.id, Some(THU), WED).unwrap();
         assert_eq!(titles(&list_day(&c, THU).unwrap()), ["A", "B", "X"]);
     }
 
@@ -1415,7 +1743,7 @@ mod tests {
         // später hinzugefügt, verschoben oder eingeplant: landet über den Dailys
         create_task(&c, "Neu", Some(THU), None).unwrap();
         let m = create_task(&c, "Verschoben", Some(WED), None).unwrap();
-        move_task(&c, m.id, Some(THU)).unwrap();
+        move_task(&c, m.id, Some(THU), WED).unwrap();
         let g = create_task(&c, "Allgemein", None, None).unwrap();
         copy_task_to_day(&mut c, g.id, THU).unwrap();
         assert_eq!(
@@ -1511,7 +1839,7 @@ mod tests {
         let mut c = conn();
         create_template(&mut c, "Sport", None, WED).unwrap();
         let id = list_day(&c, WED).unwrap()[0].id;
-        assert!(move_task(&c, id, Some(THU)).is_err());
+        assert!(move_task(&c, id, Some(THU), WED).is_err());
         assert_eq!(list_day(&c, WED).unwrap().len(), 1);
     }
 
@@ -1579,9 +1907,319 @@ mod tests {
         create_task(&c, "C", Some(THU), None).unwrap();
         set_task_done(&c, a.id, true).unwrap();
         let s = day_summaries(&c, WED, THU).unwrap();
-        assert_eq!(s[0], DaySummary { date: WED.into(), total: 2, done: 1 });
+        assert_eq!(s[0], DaySummary { date: WED.into(), total: 2, done: 1, skipped: 0, has_note: false });
         assert_eq!(s[1].total, 1);
         assert_eq!(titles(&list_overdue(&c, THU).unwrap()), ["B"]);
+    }
+
+    // --- Übersprungen -------------------------------------------------------
+
+    #[test]
+    fn skipping_hides_from_open_but_keeps_the_task() {
+        let mut c = conn();
+        let a = create_task(&c, "Wäsche", Some(TUE), None).unwrap();
+        let b = create_task(&c, "Mails", Some(TUE), None).unwrap();
+        assert_eq!(titles(&list_overdue(&c, WED).unwrap()), ["Wäsche", "Mails"]);
+        skip_tasks(&mut c, &[a.id], Some("time"), WED).unwrap();
+        let t = get_task(&c, a.id).unwrap();
+        assert!(t.skipped && !t.done);
+        assert_eq!(t.skip_reason.as_deref(), Some("time"));
+        assert_eq!(titles(&list_overdue(&c, WED).unwrap()), ["Mails"], "nicht mehr bei „Offen von früheren Tagen“");
+        assert_eq!(titles(&list_day(&c, TUE).unwrap()), ["Wäsche", "Mails"], "bleibt am Tag erhalten");
+        let s = day_summaries(&c, TUE, TUE).unwrap();
+        assert_eq!((s[0].total, s[0].done, s[0].skipped), (2, 0, 1));
+
+        // Grund ändern / entfernen
+        set_skip_reason(&c, a.id, Some("obsolete")).unwrap();
+        assert_eq!(get_task(&c, a.id).unwrap().skip_reason.as_deref(), Some("obsolete"));
+        set_skip_reason(&c, a.id, None).unwrap();
+        assert_eq!(get_task(&c, a.id).unwrap().skip_reason, None);
+        assert!(set_skip_reason(&c, a.id, Some("hack")).is_err());
+        assert!(set_skip_reason(&c, b.id, Some("time")).is_err(), "nur übersprungene Aufgaben haben einen Grund");
+
+        // rückgängig → wieder offen
+        unskip_tasks(&mut c, &[a.id]).unwrap();
+        let t = get_task(&c, a.id).unwrap();
+        assert!(!t.skipped && !t.done && t.skip_reason.is_none());
+        assert_eq!(list_overdue(&c, WED).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn done_and_skipped_are_exclusive() {
+        let mut c = conn();
+        let a = create_task(&c, "A", Some(WED), None).unwrap();
+        set_task_done(&c, a.id, true).unwrap();
+        skip_tasks(&mut c, &[a.id], None, WED).unwrap();
+        let t = get_task(&c, a.id).unwrap();
+        assert!(t.skipped && !t.done, "Überspringen hebt „erledigt“ auf");
+        set_task_done(&c, a.id, true).unwrap();
+        let t = get_task(&c, a.id).unwrap();
+        assert!(t.done && !t.skipped && t.skip_reason.is_none(), "Abhaken hebt „übersprungen“ auf");
+        let done_at: Option<String> = c.query_row("SELECT done_at FROM tasks WHERE id = ?1", [a.id], |r| r.get(0)).unwrap();
+        assert!(done_at.is_some());
+        skip_tasks(&mut c, &[a.id], Some("other"), WED).unwrap();
+        let done_at: Option<String> = c.query_row("SELECT done_at FROM tasks WHERE id = ?1", [a.id], |r| r.get(0)).unwrap();
+        assert!(done_at.is_none(), "kein Erledigt-Zeitpunkt für übersprungene Aufgaben");
+    }
+
+    #[test]
+    fn only_today_and_past_tasks_can_be_skipped() {
+        let mut c = conn();
+        let general = create_task(&c, "Allgemein", None, None).unwrap();
+        let future = create_task(&c, "Morgen", Some(THU), None).unwrap();
+        let today = create_task(&c, "Heute", Some(WED), None).unwrap();
+        assert!(skip_tasks(&mut c, &[general.id], None, WED).is_err());
+        assert!(skip_tasks(&mut c, &[future.id], None, WED).is_err());
+        // alles oder nichts
+        assert!(skip_tasks(&mut c, &[today.id, future.id], None, WED).is_err());
+        assert!(!get_task(&c, today.id).unwrap().skipped, "nichts halb erledigt");
+        assert!(skip_tasks(&mut c, &[today.id], Some("unbekannt"), WED).is_err());
+        skip_tasks(&mut c, &[today.id], None, WED).unwrap();
+        assert!(get_task(&c, today.id).unwrap().skipped);
+        // erneut überspringen ist harmlos und kann einen Grund nachtragen
+        skip_tasks(&mut c, &[today.id], Some("motivation"), WED).unwrap();
+        assert_eq!(get_task(&c, today.id).unwrap().skip_reason.as_deref(), Some("motivation"));
+    }
+
+    #[test]
+    fn moving_a_skipped_task_reopens_it() {
+        let mut c = conn();
+        let a = create_task(&c, "A", Some(TUE), None).unwrap();
+        skip_tasks(&mut c, &[a.id], Some("time"), WED).unwrap();
+        let moved = move_task(&c, a.id, Some(THU), WED).unwrap();
+        assert!(!moved.skipped && moved.skip_reason.is_none());
+    }
+
+    #[test]
+    fn skipped_dailies_are_kept_and_not_counted_as_missed() {
+        let mut c = conn();
+        let sport = create_template(&mut c, "Sport", None, TUE).unwrap();
+        create_template(&mut c, "Supplemente", None, TUE).unwrap();
+        let tue = list_day(&c, TUE).unwrap();
+        let sport_tue = tue.iter().find(|t| t.title == "Sport").unwrap().id;
+        skip_tasks(&mut c, &[sport_tue], Some("time"), TUE).unwrap();
+        ensure_day(&mut c, WED).unwrap();
+        // übersprungene Daily bleibt (für die Statistik), die vergessene wird entfernt
+        assert_eq!(titles(&list_day(&c, TUE).unwrap()), ["Sport"]);
+        let st = stats(&c, WED, None).unwrap();
+        let d = st.days.iter().find(|d| d.date == TUE).unwrap();
+        assert_eq!((d.total, d.done, d.skipped, d.daily_skipped, d.missed), (1, 0, 1, 1, 1));
+        let s = st.templates.iter().find(|t| t.template_id == sport.id).unwrap();
+        assert_eq!((s.done, s.missed, s.skipped, s.current_streak), (0, 0, 1, 0));
+        // kein erneutes Erzeugen, nichts doppelt
+        ensure_day(&mut c, WED).unwrap();
+        assert_eq!(list_day(&c, TUE).unwrap().len(), 1);
+        // Dailys werden weiterhin nicht verschoben – auch nicht übersprungene
+        assert!(move_task(&c, sport_tue, Some(WED), WED).is_err());
+    }
+
+    #[test]
+    fn skipped_tasks_count_as_not_done_in_stats() {
+        let mut c = conn();
+        let cats = list_categories(&c).unwrap();
+        let a = create_task(&c, "Wäsche", Some(MON), Some(cats[1].id)).unwrap();
+        let b = create_task(&c, "wäsche ", Some(TUE), Some(cats[1].id)).unwrap();
+        let x = create_task(&c, "Mathe", Some(TUE), Some(cats[0].id)).unwrap();
+        create_task(&c, "Offen", Some(TUE), None).unwrap();
+        set_task_done(&c, x.id, true).unwrap();
+        skip_tasks(&mut c, &[a.id], Some("time"), WED).unwrap();
+        skip_tasks(&mut c, &[b.id], None, WED).unwrap();
+        let st = stats(&c, WED, None).unwrap();
+        let tue = st.days.iter().find(|d| d.date == TUE).unwrap();
+        assert_eq!((tue.total, tue.done, tue.skipped), (3, 1, 1));
+        assert_eq!(st.skip_reasons, vec![1, 0, 0, 0, 1]);
+        assert_eq!(st.skipped_categories.len(), 1);
+        assert_eq!((st.skipped_categories[0].category_id, st.skipped_categories[0].skipped), (Some(cats[1].id), 2));
+        assert_eq!(st.skipped_titles[0].skipped, 2, "gleicher Titel wird zusammengefasst");
+        assert_eq!(st.skipped_titles[0].total, 2);
+        assert_eq!(st.overdue_open, 1, "nur „Offen“ ist noch offen");
+        // Zeitraum
+        let st = stats(&c, WED, Some(TUE)).unwrap();
+        assert_eq!(st.skip_reasons.iter().sum::<i64>(), 1);
+
+        let data = insight_data(&c, WED).unwrap();
+        let w = data.tasks.iter().find(|t| t.title == "Wäsche").unwrap();
+        assert!(w.skipped && !w.done);
+        assert_eq!(w.skip_reason.as_deref(), Some("time"));
+        assert!(w.skipped_at.as_deref().is_some_and(|s| s.len() == 16));
+    }
+
+    #[test]
+    fn retention_also_removes_old_skipped_tasks() {
+        let mut c = conn();
+        let a = create_task(&c, "Alt übersprungen", Some("2026-01-10"), None).unwrap();
+        skip_tasks(&mut c, &[a.id], None, WED).unwrap();
+        let open = create_task(&c, "Alt offen", Some("2026-01-10"), None).unwrap();
+        assert_eq!(retention_preview(&c, WED, 90).unwrap(), 1);
+        apply_retention(&c, WED, 90).unwrap();
+        assert!(get_task(&c, a.id).is_err());
+        assert!(get_task(&c, open.id).is_ok());
+    }
+
+    // --- Verschieben zählt als nicht geschafft ----------------------------------
+
+    #[test]
+    fn postponing_from_a_started_day_counts_as_not_done() {
+        let c = conn();
+        let a = create_task(&c, "Mathe", Some(WED), None).unwrap();
+        // heute → morgen: zählt heute als nicht geschafft
+        move_task(&c, a.id, Some(THU), WED).unwrap();
+        let p = list_postponed(&c, WED).unwrap();
+        assert_eq!(p.len(), 1);
+        assert_eq!((p[0].to_date.as_deref(), p[0].current_date.as_deref(), p[0].done), (Some(THU), Some(THU), false));
+        // am Zieltag erledigt → dort erledigt, am Ursprungstag weiterhin verschoben
+        set_task_done(&c, a.id, true).unwrap();
+        assert!(list_postponed(&c, WED).unwrap()[0].done);
+        let st = stats(&c, THU, None).unwrap();
+        let wed = st.days.iter().find(|d| d.date == WED).unwrap();
+        assert_eq!((wed.total, wed.done, wed.postponed), (0, 0, 1));
+        let thu = st.days.iter().find(|d| d.date == THU).unwrap();
+        assert_eq!((thu.total, thu.done), (1, 1));
+        assert_eq!((st.postponed_total, st.postponed_later_done, st.postponed_to_general), (1, 1, 0));
+    }
+
+    #[test]
+    fn planning_future_days_does_not_count() {
+        let c = conn();
+        let a = create_task(&c, "Später", Some(THU), None).unwrap();
+        move_task(&c, a.id, Some("2026-11-20"), WED).unwrap();
+        assert!(list_postponed(&c, THU).unwrap().is_empty(), "Umplanen in der Zukunft ist nur Planung");
+        // erledigte Aufgaben verschieben zählt nicht
+        let b = create_task(&c, "Fertig", Some(WED), None).unwrap();
+        set_task_done(&c, b.id, true).unwrap();
+        move_task(&c, b.id, Some(THU), WED).unwrap();
+        assert!(list_postponed(&c, WED).unwrap().is_empty());
+    }
+
+    #[test]
+    fn overdue_to_today_and_to_general_count_on_the_original_day() {
+        let c = conn();
+        let a = create_task(&c, "Alt", Some(MON), None).unwrap();
+        let b = create_task(&c, "Irgendwann", Some(TUE), None).unwrap();
+        move_task(&c, a.id, Some(WED), WED).unwrap();
+        move_task(&c, b.id, None, WED).unwrap();
+        assert_eq!(list_postponed(&c, MON).unwrap()[0].to_date.as_deref(), Some(WED));
+        let p = list_postponed(&c, TUE).unwrap();
+        assert_eq!((p[0].to_date.as_deref(), p[0].current_date.as_deref()), (None, None));
+        let st = stats(&c, WED, None).unwrap();
+        assert_eq!(st.postponed_to_general, 1);
+    }
+
+    #[test]
+    fn moving_back_removes_the_postponement() {
+        let c = conn();
+        let a = create_task(&c, "A", Some(WED), None).unwrap();
+        move_task(&c, a.id, Some(THU), WED).unwrap();
+        move_task(&c, a.id, Some(WED), WED).unwrap(); // „Rückgängig“
+        assert!(list_postponed(&c, WED).unwrap().is_empty());
+        assert!(list_postponed(&c, THU).unwrap().is_empty(), "Donnerstag liegt in der Zukunft");
+        // mehrfach verschoben: jeder begonnene Tag zählt einzeln
+        move_task(&c, a.id, Some(TUE), WED).unwrap();
+        move_task(&c, a.id, Some(THU), WED).unwrap();
+        assert_eq!(list_postponed(&c, WED).unwrap().len(), 1);
+        assert_eq!(list_postponed(&c, TUE).unwrap().len(), 1);
+        // erneut von WED weg: Ziel wird aktualisiert, kein Doppel
+        move_task(&c, a.id, Some(WED), WED).unwrap();
+        move_task(&c, a.id, None, WED).unwrap();
+        assert_eq!(list_postponed(&c, WED).unwrap()[0].to_date, None);
+    }
+
+    #[test]
+    fn deleted_tasks_take_their_postponements_with_them() {
+        let c = conn();
+        let a = create_task(&c, "Weg", Some(WED), None).unwrap();
+        move_task(&c, a.id, Some(THU), WED).unwrap();
+        delete_task(&c, a.id).unwrap();
+        assert!(list_postponed(&c, WED).unwrap().is_empty(), "gelöscht = auch nicht mehr in der Statistik");
+        restore_task(&c, a.id).unwrap();
+        assert_eq!(list_postponed(&c, WED).unwrap().len(), 1, "Rückgängig bringt es zurück");
+        delete_task(&c, a.id).unwrap();
+        purge_deleted(&c).unwrap();
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM postponements", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn postponed_and_skipped_feed_the_skip_groups() {
+        let mut c = conn();
+        let a = create_task(&c, "Wäsche", Some(TUE), None).unwrap();
+        let b = create_task(&c, "Wäsche", Some(WED), None).unwrap();
+        skip_tasks(&mut c, &[a.id], None, WED).unwrap();
+        move_task(&c, b.id, Some(THU), WED).unwrap();
+        let st = stats(&c, WED, None).unwrap();
+        let w = &st.skipped_titles[0];
+        assert_eq!((w.skipped, w.postponed, w.total), (1, 1, 2));
+        let data = insight_data(&c, WED).unwrap();
+        assert_eq!(data.postponed.len(), 1);
+        assert_eq!(data.postponed[0].task_id, b.id);
+        assert!(data.tasks.iter().any(|t| t.id == b.id));
+    }
+
+    // --- Tagesnotiz -----------------------------------------------------------
+
+    #[test]
+    fn day_notes_and_mood() {
+        let c = conn();
+        assert!(get_day_note(&c, WED).unwrap().is_none());
+        set_day_note_text(&c, WED, "Guter Tag, viel geschafft.").unwrap();
+        set_day_mood(&c, WED, Some(4), WED).unwrap();
+        let n = get_day_note(&c, WED).unwrap().unwrap();
+        assert_eq!((n.text.as_str(), n.mood), ("Guter Tag, viel geschafft.", Some(4)));
+        // Text ändern lässt die Stimmung stehen und umgekehrt
+        set_day_note_text(&c, WED, "Anders").unwrap();
+        assert_eq!(get_day_note(&c, WED).unwrap().unwrap().mood, Some(4));
+        set_day_mood(&c, WED, None, WED).unwrap();
+        assert_eq!(get_day_note(&c, WED).unwrap().unwrap().text, "Anders");
+        // leer + keine Stimmung = kein Eintrag
+        set_day_note_text(&c, WED, "  ").unwrap();
+        assert!(get_day_note(&c, WED).unwrap().is_none());
+        // Zukunft: Notiz ja, Stimmung nein
+        set_day_note_text(&c, "2026-11-25", "Geburtstag Oma!").unwrap();
+        assert!(set_day_mood(&c, "2026-11-25", Some(3), WED).is_err());
+        assert!(set_day_mood(&c, WED, Some(6), WED).is_err());
+        assert!(set_day_mood(&c, WED, Some(0), WED).is_err());
+        // Wochenleiste kennt Tage mit Notiz – auch ohne Aufgaben
+        let s = day_summaries(&c, WED, "2026-11-25").unwrap();
+        assert_eq!(s.len(), 1);
+        assert!(s[0].has_note && s[0].total == 0);
+    }
+
+    #[test]
+    fn notes_written_ahead_are_flagged() {
+        let c = conn();
+        let future = (chrono::Local::now().date_naive() + chrono::Duration::days(3)).format("%Y-%m-%d").to_string();
+        let today = local_today();
+        set_day_note_text(&c, &future, "Erinnerung").unwrap();
+        set_day_note_text(&c, &today, "Heute").unwrap();
+        assert!(get_day_note(&c, &future).unwrap().unwrap().written_ahead);
+        assert!(!get_day_note(&c, &today).unwrap().unwrap().written_ahead);
+    }
+
+    #[test]
+    fn mood_reaches_stats_and_insights_but_text_never_does() {
+        let c = conn();
+        set_day_note_text(&c, TUE, "geheim").unwrap();
+        set_day_mood(&c, TUE, Some(2), WED).unwrap();
+        let st = stats(&c, WED, None).unwrap();
+        assert_eq!(st.days.iter().find(|d| d.date == TUE).unwrap().mood, Some(2));
+        let data = insight_data(&c, WED).unwrap();
+        assert_eq!(data.moods, vec![FactMood { date: TUE.into(), mood: 2 }]);
+        assert!(!serde_json::to_string(&data).unwrap().contains("geheim"), "Notiztext wird nie ausgewertet");
+    }
+
+    #[test]
+    fn retention_removes_old_notes_and_postponements_but_never_future_notes() {
+        let c = conn();
+        set_day_note_text(&c, "2026-01-10", "alt").unwrap();
+        set_day_note_text(&c, "2027-01-10", "Zukunft").unwrap();
+        let a = create_task(&c, "A", Some("2026-01-10"), None).unwrap();
+        move_task(&c, a.id, Some(WED), WED).unwrap();
+        assert_eq!(retention_preview(&c, WED, 90).unwrap(), 1);
+        apply_retention(&c, WED, 90).unwrap();
+        assert!(get_day_note(&c, "2026-01-10").unwrap().is_none());
+        assert!(get_day_note(&c, "2027-01-10").unwrap().is_some());
+        assert!(list_postponed(&c, "2026-01-10").unwrap().is_empty());
+        assert!(get_task(&c, a.id).is_ok(), "die offene Aufgabe selbst bleibt");
     }
 
     #[test]
@@ -1604,7 +2242,7 @@ mod tests {
         assert!(set_task_duration(&c, g.id, Some(0)).is_err());
         let copy = copy_task_to_day(&mut c, g.id, WED).unwrap();
         assert_eq!((copy.difficulty, copy.duration_min), (Some(7), Some(45)));
-        let moved = move_task(&c, copy.id, Some(THU)).unwrap();
+        let moved = move_task(&c, copy.id, Some(THU), WED).unwrap();
         assert_eq!((moved.difficulty, moved.duration_min), (Some(7), Some(45)));
         set_task_duration(&c, g.id, None).unwrap();
         assert_eq!(get_task(&c, g.id).unwrap().duration_min, None);

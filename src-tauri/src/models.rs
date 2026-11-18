@@ -41,6 +41,10 @@ pub struct Task {
     pub difficulty: Option<i64>,
     /// geschätzte Dauer in Minuten (optional)
     pub duration_min: Option<i64>,
+    /// bewusst nicht gemacht („Übersprungen“)
+    pub skipped: bool,
+    /// "time" | "obsolete" | "motivation" | "other"
+    pub skip_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -72,6 +76,35 @@ pub struct DaySummary {
     pub date: String,
     pub total: i64,
     pub done: i64,
+    pub skipped: i64,
+    /// Tagesnotiz oder Stimmung vorhanden
+    pub has_note: bool,
+}
+
+/// Eine Aufgabe, die von diesem Tag weg verschoben wurde (zählt dort als nicht geschafft).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Postponed {
+    pub task_id: i64,
+    pub title: String,
+    pub category_id: Option<i64>,
+    pub from_date: String,
+    /// wohin verschoben wurde (`None` = allgemeine Aufgaben)
+    pub to_date: Option<String>,
+    /// wo die Aufgabe jetzt steht und ob sie inzwischen erledigt ist
+    pub current_date: Option<String>,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DayNote {
+    pub date: String,
+    pub text: String,
+    /// 1 (schlecht) – 5 (sehr gut)
+    pub mood: Option<i64>,
+    /// vor diesem Tag geschrieben (→ Erinnerung)
+    pub written_ahead: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -101,8 +134,15 @@ pub struct DayStat {
     /// Aufgaben an diesem Tag (inkl. Daily Aufgaben)
     pub total: i64,
     pub done: i64,
+    /// bewusst übersprungen (zählt als nicht geschafft)
+    pub skipped: i64,
+    /// von diesem Tag weg verschoben (zählt als nicht geschafft)
+    pub postponed: i64,
+    /// Stimmung des Tages (1–5)
+    pub mood: Option<i64>,
     pub daily_total: i64,
     pub daily_done: i64,
+    pub daily_skipped: i64,
     /// verpasste (entfernte) Daily Aufgaben
     pub missed: i64,
     pub minutes_planned: i64,
@@ -125,8 +165,22 @@ pub struct TemplateStat {
     pub active: bool,
     pub done: i64,
     pub missed: i64,
+    /// bewusst ausgelassen (im Gegensatz zu verpasst/vergessen)
+    pub skipped: i64,
     pub current_streak: i64,
     pub best_streak: i64,
+}
+
+/// Anzahl übersprungener Aufgaben, gruppiert nach Kategorie oder Titel.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkipGroup {
+    pub category_id: Option<i64>,
+    pub title: String,
+    pub skipped: i64,
+    pub postponed: i64,
+    /// wie oft insgesamt eingeplant (für die Quote)
+    pub total: i64,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -145,6 +199,16 @@ pub struct Stats {
     pub difficulty: Vec<i64>,
     pub general_done: i64,
     pub subtasks_done: i64,
+    /// Gründe übersprungener Aufgaben: Zeit, nicht mehr nötig, Lust, Anderes, ohne Grund
+    pub skip_reasons: Vec<i64>,
+    /// übersprungen je Kategorie (nur Kategorie gesetzt, Titel leer)
+    pub skipped_categories: Vec<SkipGroup>,
+    /// am häufigsten übersprungene/verschobene Aufgaben (Titel)
+    pub skipped_titles: Vec<SkipGroup>,
+    /// Verschiebungen im Zeitraum, davon inzwischen erledigt / in „Allgemein“
+    pub postponed_total: i64,
+    pub postponed_later_done: i64,
+    pub postponed_to_general: i64,
     // --- aktueller Stand ---
     pub general_open: i64,
     pub overdue_open: i64,
@@ -155,11 +219,16 @@ pub struct Stats {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FactTask {
+    pub id: i64,
     pub date: Option<String>,
     pub daily: bool,
     pub done: bool,
     /// lokale Zeit des Abhakens, "YYYY-MM-DD HH:MM"
     pub done_at: Option<String>,
+    pub skipped: bool,
+    /// lokale Zeit des Überspringens, "YYYY-MM-DD HH:MM"
+    pub skipped_at: Option<String>,
+    pub skip_reason: Option<String>,
     /// lokales Erstellungsdatum
     pub created: String,
     pub difficulty: Option<i64>,
@@ -179,6 +248,31 @@ pub struct FactMissed {
     pub template_id: Option<i64>,
 }
 
+/// Eine Verschiebung: die Aufgabe war an `from` geplant und wurde weggeschoben.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FactPostponed {
+    pub task_id: i64,
+    pub from: String,
+    pub to: Option<String>,
+    pub title: String,
+    pub category_id: Option<i64>,
+    pub difficulty: Option<i64>,
+    pub duration: Option<i64>,
+    /// lokales Erstellungsdatum der Aufgabe
+    pub created: String,
+    /// inzwischen erledigt?
+    pub done: bool,
+}
+
+/// Stimmung eines Tages (der Notiztext wird nie ausgewertet).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FactMood {
+    pub date: String,
+    pub mood: i64,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct InsightData {
@@ -186,4 +280,6 @@ pub struct InsightData {
     pub first_use: String,
     pub tasks: Vec<FactTask>,
     pub missed: Vec<FactMissed>,
+    pub postponed: Vec<FactPostponed>,
+    pub moods: Vec<FactMood>,
 }

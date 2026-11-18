@@ -27,11 +27,11 @@ Voraussetzung: macOS 11 (Big Sur) oder neuer – Apple-Chip (M1 und neuer) und I
 
 | Bereich | Wofür |
 |---|---|
-| **Heute** (⌘1) | Startansicht: alle Aufgaben des heutigen Tages, Fortschritt, unerledigte Aufgaben früherer Tage |
+| **Heute** (⌘1) | Startansicht: alle Aufgaben des heutigen Tages, Fortschritt, unerledigte Aufgaben früherer Tage, Notiz zum Tag |
 | **Wochenübersicht** (⌘2) | Leiste mit 7 Tagen; ein Tag anklicken zeigt seine Aufgaben. Pfeile blättern 7 Tage weiter, das Kalendersymbol springt zu einem beliebigen Datum |
 | **Allgemein** (⌘3) | Aufgaben ohne festen Tag („Fahrrad reparieren“) |
 | **Daily Aufgaben** (⌘4) | Tägliche Routinen verwalten |
-| **Statistik** (⌘5) | Serien, Erfüllungsquote, Verlauf, Aktivitätskalender, Wochentage, Tageszeit, Kategorien, Schwierigkeit, Daily-Quoten, Ausblick |
+| **Statistik** (⌘5) | Serien, Erfüllungsquote, Verlauf, Aktivitätskalender, Wochentage, Tageszeit, Kategorien, Schwierigkeit, Übersprungenes & Verschobenes, Stimmung, Daily-Quoten, Ausblick |
 | **Einstellungen** (⌘6) | Kategorien, Hell/Dunkel, Akzentfarbe, Datensicherung, Datenschutz |
 
 ### Aufgaben
@@ -42,8 +42,39 @@ Voraussetzung: macOS 11 (Big Sur) oder neuer – Apple-Chip (M1 und neuer) und I
 - **Aufwand (optional):** Schwierigkeit 1–10 und geschätzte Dauer (Schnellwahl oder eigene Minuten). Erneutes Klicken auf den gewählten Wert entfernt ihn. Über jeder Liste steht die Summe der geschätzten Zeit.
 - **Sortieren:** Rechts über der Liste – *Manuell*, *Kürzeste/Längste zuerst*, *Leichteste/Schwerste zuerst*, *Nach Kategorie*. Aufgaben ohne Angabe stehen am Ende. Die Einstellung gilt für alle Listen; Ziehen zum Umsortieren nur bei „Manuell“.
 - **Reihenfolge:** Aufgabe mit der Maus nach oben/unten ziehen.
-- **Menü `…`** (erscheint beim Darüberfahren): Verschieben, Kategorie, Löschen.
+- **Menü `…`** (erscheint beim Darüberfahren): Verschieben, Überspringen, Löschen. Die Kategorie wählst du in der aufgeklappten Aufgabe.
 - **Löschen:** über das Menü. Unten erscheint **Rückgängig** – damit lässt sich jede gelöschte Aufgabe zurückholen.
+
+### Überspringen – bewusst nicht gemacht
+
+Für Aufgaben, die du an einem Tag nicht geschafft hast und auch nicht mehr machen willst, die du aber nicht einfach löschen möchtest:
+
+- **Menü `…` → Überspringen.** Die Aufgabe wandert in den einklappbaren Bereich **Übersprungen** unter „Erledigt“ und ist nicht mehr offen. Sie bleibt an ihrem Tag erhalten.
+- **Grund (freiwillig):** Direkt danach erscheint unten eine Meldung mit *Keine Zeit · Nicht mehr nötig · Keine Lust · Anderes*. Du kannst sie einfach ignorieren. Später änderst du den Grund in der aufgeklappten Aufgabe oder über `…` → *Grund …*.
+- **Rückgängig** in der Meldung, später über `…` → *Wieder öffnen*. Hakst du eine übersprungene Aufgabe doch noch ab, gilt sie als erledigt. Verschiebst du sie auf einen anderen Tag, ist sie dort wieder offen.
+- **Geht bei:** Aufgaben von heute und früheren Tagen, auch bei Daily Aufgaben von heute (z. B. „Sport heute bewusst ausgelassen“).
+- **Geht nicht bei:** allgemeinen Aufgaben und Aufgaben an zukünftigen Tagen. Die löschst oder verschiebst du einfach.
+- **In der Statistik** zählt Übersprungenes ehrlich als *nicht geschafft*: Die Erfüllungsquote sinkt, der Tag ist nicht perfekt, und eine übersprungene Daily beendet ihre Serie. Überspringen räumt also nur die Liste auf. Im Unterschied zu einer *verpassten* Daily (einfach vergessen) wird eine übersprungene als *bewusst ausgelassen* gezählt.
+- Der Fortschrittsring des Tages füllt sich für Übersprungenes grau, damit ein Tag, an dem nichts mehr offen ist, auch so aussieht.
+
+### Verschieben zählt als nicht geschafft
+
+Was du dir für einen Tag vorgenommen hast und dann auf später schiebst, hast du an diesem Tag nicht gemacht – auch das zählt ehrlich mit:
+
+- Verschiebst du eine offene Aufgabe **von heute oder einem vergangenen Tag** weg (auf einen anderen Tag, mit *Auf heute* aus „Offen von früheren Tagen“ oder mit *Später erledigen* in die allgemeinen Aufgaben), bleibt am ursprünglichen Tag ein Eintrag im Bereich **Übersprungen**, z. B. „Einkaufen – Verschoben auf morgen“. Ein Klick darauf springt dorthin, wo die Aufgabe jetzt steht; ist sie dort erledigt, steht „dort erledigt“ dabei.
+- Am ursprünglichen Tag zählt sie als **nicht geschafft**, am neuen Tag ganz normal – erledigst du sie dort, zählt sie dort als erledigt.
+- **Umplanen in der Zukunft** (z. B. von nächstem Mittwoch auf Freitag) ist nur Planung und zählt nicht.
+- **Rückgängig** oder Zurückschieben auf den ursprünglichen Tag entfernt den Eintrag wieder. Wird eine Aufgabe mehrmals verschoben, zählt sie an jedem dieser Tage einzeln. Löschst du eine Aufgabe, verschwinden auch ihre Verschiebe-Einträge.
+- Der Fortschrittsring zeigt Verschobenes grau („1 verschoben“), genau wie Übersprungenes.
+- Verschiebungen vor Version 1.1 wurden nicht gespeichert und zählen daher nicht rückwirkend.
+
+### Notiz zum Tag & Stimmung
+
+- Unter den Aufgaben jedes Tages (in **Heute** und in der **Wochenübersicht**) steht die **Notiz zum Tag** – ein freies Textfeld, das beim Schreiben mitwächst. Zum Journaln, für Gedanken zum Tag oder als Erinnerung für einen zukünftigen Tag. Gespeichert wird automatisch.
+- **Stimmung:** Rechts in der Notiz wählst du mit einem Klick, wie es dir ging (😞 bis 😄). Erneuter Klick entfernt sie. Nur für heute und vergangene Tage.
+- **Erinnerung:** Hast du dir *im Voraus* etwas für einen Tag notiert, zeigt *Heute* an diesem Tag oben eine dezente Zeile „Für heute notiert: …“ – ein Klick springt zur Notiz.
+- Tage mit Notiz sind in der Tagesleiste der Wochenübersicht mit einem kleinen Notiz-Symbol markiert.
+- Der Notiztext wird **nie ausgewertet**. Für Statistik und Erkenntnisse zählt nur die Stimmung (1–5).
 
 ### Verschieben vs. Kopieren
 
@@ -60,7 +91,7 @@ Voraussetzung: macOS 11 (Big Sur) oder neuer – Apple-Chip (M1 und neuer) und I
 
 ### Unerledigtes von früheren Tagen
 
-Normale Aufgaben bleiben an ihrem Tag. In **Heute** erscheint oben dezent „Offen von früheren Tagen“ – mit **Auf heute** (einzeln) oder **Alle auf heute**.
+Normale Aufgaben bleiben an ihrem Tag. In **Heute** erscheint oben dezent „Offen von früheren Tagen“ – mit **Auf heute** (einzeln) oder **Alle auf heute**. Was du nicht mehr machen willst, räumst du mit **Alle überspringen** (oder einzeln über `…` → *Überspringen*) auf. Rückgängig ist jeweils möglich.
 
 ### Tastaturkürzel
 
@@ -77,11 +108,13 @@ Normale Aufgaben bleiben an ihrem Tag. In **Heute** erscheint oben dezent „Off
 Oben wählst du den Zeitraum (7 Tage bis Gesamt). Serien gelten immer über die gesamte Zeit:
 
 - **Aktuelle Serie:** Tage in Folge mit mindestens einer erledigten Aufgabe (ein noch laufender heutiger Tag unterbricht sie nicht).
-- **Perfekte Tage:** alles Geplante erledigt, keine Daily verpasst. **Alle Dailys:** jede Daily Aufgabe erledigt.
-- **Erfüllungsquote:** erledigt ÷ geplant (inkl. verpasster Daily Aufgaben) über abgeschlossene Tage.
+- **Perfekte Tage:** alles Geplante erledigt – nichts übersprungen, nichts verschoben, keine Daily verpasst. **Alle Dailys:** jede Daily Aufgabe erledigt.
+- **Erfüllungsquote:** erledigt ÷ geplant über abgeschlossene Tage. Geplant = Aufgaben des Tages + verpasste Dailys + von dort weg verschobene Aufgaben; Übersprungenes und Verschobenes zählen also als nicht geschafft.
+- **Übersprungen & verschoben:** wie viel übersprungen und verschoben wurde, Anteil am Geplanten, wie viel Verschobenes später doch erledigt wurde, Gründe fürs Überspringen, Kategorien und die am häufigsten nicht gemachten Aufgaben. Verlauf und Wochentage zeigen *erledigt · übersprungen/verschoben · offen geblieben* getrennt (Details im Tooltip), die Daily-Tabelle nennt bewusst ausgelassene Tage.
+- **Stimmung:** Durchschnitt, Verteilung und deine Erfüllungsquote an guten im Vergleich zu schlechten Tagen.
 - Dazu: Verlauf, Aktivitätskalender der letzten 12 Monate, Belastung je Wochentag, Tageszeit beim Abhaken, Kategorien, Schwierigkeit, Quote und Serie je Daily Aufgabe und ein Ausblick auf die nächsten 14 Tage. Über jede Säule fahren zeigt die genauen Werte.
 
-**Erkenntnisse:** Ganz oben steht der *Fakt des Tages* – jeden Tag ein anderer, bevorzugt einer, den du länger nicht gesehen hast. *Neuer Fakt* zeigt sofort den nächsten, *Alle Erkenntnisse anzeigen* listet alles, was Dailo erkennt, nach Themen (Rhythmus, Planung, Routinen, Entwicklung, Aufwand, Kategorien, Rekorde, Gewohnheiten); neu erkannte sind markiert. Grundlage sind rund 50 feste Rechenregeln (`src/lib/insights.ts`), die nur dann etwas sagen, wenn genug Daten vorliegen und der Effekt deutlich ist. Keine KI, kein Internet – alles wird beim Öffnen der Statistik lokal berechnet. Gespeichert werden dafür keine zusätzlichen Daten, nur welche Kennungen (z. B. `rhythmus.chronotyp`) schon angezeigt wurden.
+**Erkenntnisse:** Ganz oben steht der *Fakt des Tages* – jeden Tag ein anderer, bevorzugt einer, den du länger nicht gesehen hast. *Neuer Fakt* zeigt sofort den nächsten, *Alle Erkenntnisse anzeigen* listet alles, was Dailo erkennt, nach Themen (Rhythmus, Planung, Routinen, Entwicklung, Aufwand, Kategorien, Rekorde, Gewohnheiten, Übersprungen & verschoben, Stimmung); neu erkannte sind markiert. Beispiele: „Lange Aufgaben überspringst du dreimal so oft“, „Meistens fehlt die Zeit“, „Am häufigsten aufgeschoben: Bericht schreiben“, „Aufgeschoben ist nicht aufgehoben“ (wie viel Verschobenes du später erledigst), „Freitags schiebst du am meisten auf“, „Gute Tage, starke Tage“, „Mit Sport geht's dir besser“ oder „Volle Tage drücken die Stimmung“. Grundlage sind rund 75 feste Rechenregeln (`src/lib/insights.ts`), die nur dann etwas sagen, wenn genug Daten vorliegen und der Effekt deutlich ist. Keine KI, kein Internet – alles wird beim Öffnen der Statistik lokal berechnet. Gespeichert werden dafür keine zusätzlichen Daten, nur welche Kennungen (z. B. `rhythmus.chronotyp`) schon angezeigt wurden.
 
 ---
 
@@ -102,9 +135,9 @@ Es werden keinerlei Daten ins Internet übertragen. Dailo funktioniert vollstän
 
 **Automatisch:** Beim ersten Start jedes Tages legt Dailo eine Sicherung an (`dailo-auto-JJJJ-MM-TT.sqlite`). Wie viele erhalten bleiben (7/14/30/90), stellst du unter *Einstellungen → Datenschutz & Speicherplatz* ein. Dort kannst du auch **alle Sicherungen löschen**.
 
-**Verlauf aufbewahren:** *Für immer* (Standard), *1 Jahr*, *6 Monate* oder *3 Monate*. Bei kürzeren Zeiträumen werden ältere erledigte Aufgaben und Statistik-Einträge automatisch gelöscht – vorher zeigt Dailo an, wie viele es sind. Offene Aufgaben werden nie gelöscht.
+**Verlauf aufbewahren:** *Für immer* (Standard), *1 Jahr*, *6 Monate* oder *3 Monate*. Bei kürzeren Zeiträumen werden ältere erledigte und übersprungene Aufgaben, Statistik-Einträge (auch Verschiebungen) und Tagesnotizen samt Stimmung automatisch gelöscht – vorher zeigt Dailo an, wie viele es sind. Offene Aufgaben und Notizen für zukünftige Tage werden nie gelöscht.
 
-**Was wird gespeichert?** Nur, was du eingibst, plus der Zeitpunkt des Abhakens und welche Daily Aufgaben verpasst wurden (Titel + Datum, für Quoten und Serien). Gelöschte Inhalte werden in der Datenbankdatei überschrieben (`secure_delete`). Keine Internetverbindung, kein Tracking.
+**Was wird gespeichert?** Nur, was du eingibst (inkl. Tagesnotizen und Stimmung), plus der Zeitpunkt des Abhakens bzw. Überspringens (mit dem freiwilligen Grund), von welchem Tag eine Aufgabe weg verschoben wurde und welche Daily Aufgaben verpasst wurden (Titel + Datum, für Quoten und Serien). Gelöschte Inhalte werden in der Datenbankdatei überschrieben (`secure_delete`). Keine Internetverbindung, kein Tracking.
 
 **Speicherbedarf (gemessen):** Selbst bei 15 Aufgaben pro Tag mit Notizen und Unteraufgaben wächst die Datenbank um etwa 2 MB pro Jahr (10 Jahre ≈ 20 MB). Jede Sicherung ist eine vollständige Kopie, 14 Sicherungen nach einem Jahr also ≈ 30 MB.
 

@@ -1,10 +1,11 @@
-import { ArrowRight, ChevronDown, History } from "lucide-react";
+import { ArrowDown, ArrowRight, ChevronDown, History, NotebookPen, SkipForward } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { DragBoard } from "../components/DragBoard";
 import { Page, ViewHeader } from "../components/Layout";
 import { ProgressRing } from "../components/ProgressRing";
 import { TaskItem } from "../components/TaskItem";
+import { skipTasks } from "../lib/actions";
 import { api } from "../lib/api";
 import { formatLong } from "../lib/dates";
 import { mutate, useLive, useStore } from "../lib/store";
@@ -18,17 +19,58 @@ export function TodayView() {
       <Page>
         <DayPanel
           date={today}
-          header={(tasks) => (
+          header={(tasks, postponed) => (
             <ViewHeader
               eyebrow={d}
               title={m}
-              right={tasks.length > 0 && <ProgressRing done={tasks.filter((t) => t.done).length} total={tasks.length} />}
+              right={
+                tasks.length + postponed.length > 0 && (
+                  <ProgressRing
+                    done={tasks.filter((t) => t.done).length}
+                    skipped={tasks.filter((t) => t.skipped).length}
+                    postponed={postponed.length}
+                    total={tasks.length}
+                  />
+                )
+              }
             />
           )}
-          between={<Overdue today={today} />}
+          between={
+            <>
+              <NoteReminder today={today} />
+              <Overdue today={today} />
+            </>
+          }
         />
       </Page>
     </DragBoard>
+  );
+}
+
+/**
+ * Wurde für heute schon im Voraus etwas notiert, weist eine dezente Zeile oben
+ * darauf hin – die Notiz selbst steht unten.
+ */
+function NoteReminder({ today }: { today: string }) {
+  const note = useLive(() => api.getDayNote(today), [today]);
+  if (!note?.writtenAhead || !note.text.trim()) return null;
+  const preview = note.text.trim().split("\n")[0];
+  return (
+    <button
+      type="button"
+      data-testid="note-reminder"
+      onClick={() => {
+        const el = document.getElementById("day-note");
+        el?.scrollIntoView({ behavior: "smooth", block: "center" });
+        window.setTimeout(() => el?.querySelector("textarea")?.focus({ preventScroll: true }), 350);
+      }}
+      className="mb-3 flex w-full items-center gap-2.5 rounded-xl border border-accent/25 bg-accent-softer px-3.5 py-2.5 text-left text-[13px] transition-colors hover:bg-accent-soft"
+    >
+      <NotebookPen size={15} className="shrink-0 text-accent-text" />
+      <span className="shrink-0 font-medium text-ink">Für heute notiert:</span>
+      <span className="min-w-0 flex-1 truncate text-ink-2">{preview}</span>
+      <ArrowDown size={14} className="shrink-0 text-ink-3" />
+    </button>
   );
 }
 
@@ -69,6 +111,14 @@ function Overdue({ today }: { today: string }) {
           <span className="truncate">Offen von früheren Tagen</span>
           <span className="tabular rounded-full bg-surface-3 px-1.5 text-[11px] leading-[18px]">{overdue.length}</span>
           <ChevronDown size={14} className={`shrink-0 text-ink-3 transition-transform ${open ? "rotate-180" : ""}`} />
+        </button>
+        <button
+          type="button"
+          onClick={() => skipTasks(overdue)}
+          title="Alle als bewusst nicht gemacht markieren – sie bleiben für die Statistik erhalten"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[12px] font-medium text-ink-2 hover:bg-surface-3/70 hover:text-ink"
+        >
+          Alle überspringen <SkipForward size={12} />
         </button>
         <button
           type="button"

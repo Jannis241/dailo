@@ -4,19 +4,35 @@
  * Rust-Backend mit SQLite. Die Logik bildet die Rust-Seite vereinfacht nach.
  */
 import { addDays, localToday } from "./dates";
-import type { Category, DayStat, Stats, Subtask, Task, Template, TemplateSubtask } from "./types";
+import type { Category, DayStat, SkipGroup, SkipReason, Stats, Subtask, Task, Template, TemplateSubtask } from "./types";
 
-interface Row extends Omit<Task, "subtasks" | "plannedDates"> {
+interface Row extends Omit<Task, "subtasks" | "plannedDates" | "skipped" | "skipReason"> {
   deleted: boolean;
   doneAt?: string | null;
   createdAt?: string;
+  skipped?: boolean;
+  skipReason?: SkipReason | null;
+  skippedAt?: string | null;
 }
 interface Missed {
   date: string;
   templateId: number | null;
   title: string;
 }
+interface Postponement {
+  taskId: number;
+  from: string;
+  to: string | null;
+}
+interface Note {
+  text: string;
+  mood: number | null;
+  /** lokales Datum, an dem die Notiz angelegt wurde */
+  created: string;
+}
 interface Db {
+  postponements: Postponement[];
+  notes: Record<string, Note>;
   seq: number;
   categories: Category[];
   tasks: Row[];
@@ -35,6 +51,8 @@ function fresh(): Db {
     ["Schule", "blue"], ["Privat", "green"], ["Sport", "orange"], ["Projekte", "violet"], ["Sonstiges", "slate"],
   ];
   return {
+    postponements: [],
+    notes: {},
     seq: 100,
     categories: cats.map(([name, color], i) => ({ id: i + 1, name, color, position: i })),
     tasks: [],
@@ -61,6 +79,8 @@ function load(): Db {
 }
 
 let db = load();
+db.postponements ??= [];
+db.notes ??= {};
 const save = () => {
   try {
     localStorage.setItem(KEY, JSON.stringify(db));
@@ -82,9 +102,11 @@ function title(t: unknown): string {
 }
 
 function view(r: Row): Task {
-  const { deleted: _d, doneAt: _a, createdAt: _c, ...rest } = r;
+  const { deleted: _d, doneAt: _a, createdAt: _c, skippedAt: _s, ...rest } = r;
   return {
     ...rest,
+    skipped: !!r.skipped,
+    skipReason: r.skipReason ?? null,
     subtasks: db.subtasks.filter((s) => s.taskId === r.id).sort((a, b) => a.position - b.position || a.id - b.id),
     plannedDates: db.tasks
       .filter((c) => !c.deleted && c.sourceTaskId === r.id && c.date)
@@ -146,9 +168,9 @@ function generate(date: string, only?: number) {
 function ensureDay(d: string) {
   db.missed ??= [];
   db.tasks
-    .filter((t) => t.kind === "daily" && !t.done && !t.deleted && t.date! < d)
+    .filter((t) => t.kind === "daily" && !t.done && !t.skipped && !t.deleted && t.date! < d)
     .forEach((t) => db.missed.push({ date: t.date!, templateId: t.templateId, title: t.title }));
-  const removed = db.tasks.filter((t) => t.kind === "daily" && !t.done && t.date! < d).map((t) => t.id);
+  const removed = db.tasks.filter((t) => t.kind === "daily" && !t.done && !t.skipped && t.date! < d).map((t) => t.id);
   db.tasks = db.tasks.filter((t) => !removed.includes(t.id));
   db.subtasks = db.subtasks.filter((s) => !removed.includes(s.taskId));
   generate(d);
@@ -163,29 +185,60 @@ function templates(): Template[] {
     }));
 }
 
+function setNote(date: string, patch: Partial<Note>) {
+  const n = db.notes[date] ?? { text: "", mood: null, created: localToday() };
+  Object.assign(n, patch);
+  if (!n.text.trim() && n.mood === null) delete db.notes[date];
+  else db.notes[date] = n;
+}
+
 type Args = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const handlers: Record<string, (a: Args) => unknown> = {
   app_init: () => {
     db.tasks = db.tasks.filter((t) => !t.deleted);
+    db.postponements = db.postponements.filter((p) => db.tasks.some((t) => t.id === p.taskId));
     ensureDay(today());
     return { today: today(), settings: db.settings, version: "1.0.0 (Vorschau)" };
   },
   ensure_today: () => (ensureDay(today()), today()),
   list_day: ({ date }) => sorted(db.tasks.filter((t) => t.date === date)),
   list_general: () => sorted(db.tasks.filter((t) => t.date === null)),
-  list_overdue: ({ today: d }) => sorted(db.tasks.filter((t) => t.kind === "manual" && !t.done && t.date && t.date < d)),
+  list_overdue: ({ today: d }) =>
+    sorted(db.tasks.filter((t) => t.kind === "manual" && !t.done && !t.skipped && t.date && t.date < d)),
   day_summaries: ({ from, to }) => {
-    const m = new Map<string, { date: string; total: number; done: number }>();
+    const m = new Map<string, { date: string; total: number; done: number; skipped: number; hasNote: boolean }>();
+    const blank = (date: string) => ({ date, total: 0, done: 0, skipped: 0, hasNote: !!db.notes[date] });
+    Object.keys(db.notes).filter((d) => d >= from && d <= to).forEach((d) => m.set(d, blank(d)));
     db.tasks
       .filter((t) => !t.deleted && t.date && t.date >= from && t.date <= to)
       .forEach((t) => {
-        const s = m.get(t.date!) ?? { date: t.date!, total: 0, done: 0 };
+        const s = m.get(t.date!) ?? blank(t.date!);
         s.total++;
         if (t.done) s.done++;
+        if (t.skipped) s.skipped++;
         m.set(t.date!, s);
       });
-    return [...m.values()];
+    return [...m.values()].sort((a, b) => a.date.localeCompare(b.date));
+  },
+  list_postponed: ({ date }) =>
+    db.postponements
+      .filter((p) => p.from === date)
+      .map((p) => ({ p, r: db.tasks.find((t) => t.id === p.taskId && !t.deleted) }))
+      .filter((x) => x.r)
+      .map(({ p, r }) => ({
+        taskId: p.taskId, title: r!.title, categoryId: r!.categoryId, fromDate: p.from, toDate: p.to,
+        currentDate: r!.date, done: r!.done,
+      })),
+  get_day_note: ({ date }) => {
+    const n = db.notes[date];
+    return n ? { date, text: n.text, mood: n.mood, writtenAhead: n.created < date } : null;
+  },
+  set_day_note_text: ({ date, text }) => setNote(date, { text }),
+  set_day_mood: ({ date, mood }) => {
+    if (date > today()) fail("Die Stimmung kannst du erst an diesem Tag festhalten.");
+    if (mood !== null && (mood < 1 || mood > 5)) fail("Ungültige Stimmung.");
+    setNote(date, { mood });
   },
   create_task: ({ title: t, date, categoryId }) => {
     const r: Row = {
@@ -205,6 +258,28 @@ const handlers: Record<string, (a: Args) => unknown> = {
     const r = row(id);
     r.done = done;
     r.doneAt = done ? new Date().toISOString() : null;
+    if (done) Object.assign(r, { skipped: false, skipReason: null, skippedAt: null });
+  },
+  skip_tasks: ({ ids, reason }) => {
+    const rows = (ids as number[]).map(row);
+    for (const r of rows) {
+      if (r.date === null) fail("Allgemeine Aufgaben können nicht übersprungen werden – lösche sie, wenn du sie nicht mehr brauchst.");
+      if (r.date > today()) fail("Aufgaben an zukünftigen Tagen können nicht übersprungen werden – lösche oder verschiebe sie stattdessen.");
+    }
+    for (const r of rows) {
+      if (r.skipped) {
+        if (reason) r.skipReason = reason;
+        continue;
+      }
+      Object.assign(r, { done: false, doneAt: null, skipped: true, skipReason: reason ?? null, skippedAt: new Date().toISOString() });
+    }
+  },
+  unskip_tasks: ({ ids }) =>
+    (ids as number[]).map(row).forEach((r) => Object.assign(r, { skipped: false, skipReason: null, skippedAt: null })),
+  set_skip_reason: ({ id, reason }) => {
+    const r = row(id);
+    if (!r.skipped) fail("Diese Aufgabe ist nicht übersprungen.");
+    r.skipReason = reason ?? null;
   },
   delete_task: ({ id }) => void (row(id).deleted = true),
   restore_task: ({ id }) => {
@@ -215,8 +290,15 @@ const handlers: Record<string, (a: Args) => unknown> = {
     const r = row(id);
     if (r.kind === "daily") fail("Daily Aufgaben bleiben an ihrem Tag und können nicht verschoben werden.");
     if (r.date !== date) {
+      // von einem begonnenen Tag weg = dort nicht geschafft; zurück auf diesen Tag = Eintrag weg
+      if (r.date && r.date <= today() && !r.done) {
+        db.postponements = db.postponements.filter((p) => !(p.taskId === id && p.from === r.date));
+        db.postponements.push({ taskId: id, from: r.date, to: date });
+      }
+      if (date) db.postponements = db.postponements.filter((p) => !(p.taskId === id && p.from === date));
       r.position = insertPos(date);
       r.date = date;
+      Object.assign(r, { skipped: false, skipReason: null, skippedAt: null });
     }
     return view(r);
   },
@@ -224,7 +306,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
     const src = row(id);
     const r: Row = {
       ...src, id: nextId(), date, done: false, position: insertPos(date), kind: "manual", templateId: null,
-      sourceTaskId: src.id, deleted: false,
+      sourceTaskId: src.id, deleted: false, skipped: false, skipReason: null, skippedAt: null,
     };
     db.tasks.push(r);
     db.subtasks
@@ -314,26 +396,41 @@ const handlers: Record<string, (a: Args) => unknown> = {
       tasks: db.tasks.filter((r) => !r.deleted).map((r) => {
         const subs = db.subtasks.filter((x) => x.taskId === r.id);
         return {
-          date: r.date, daily: r.kind === "daily", done: r.done, doneAt: r.doneAt ? local(r.doneAt) : null,
+          id: r.id, date: r.date, daily: r.kind === "daily", done: r.done, doneAt: r.doneAt ? local(r.doneAt) : null,
+          skipped: !!r.skipped, skippedAt: r.skippedAt ? local(r.skippedAt) : null, skipReason: r.skipReason ?? null,
           created: r.createdAt ?? r.date ?? today(), difficulty: r.difficulty, duration: r.durationMin,
           categoryId: r.categoryId, templateId: r.templateId, title: r.title,
           subtasks: subs.length, subtasksDone: subs.filter((x) => x.done).length, notes: r.notes.trim() !== "",
         };
       }),
       missed: (db.missed ?? []).map((m) => ({ date: m.date, templateId: m.templateId })),
+      postponed: db.postponements.flatMap((p) => {
+        const r = db.tasks.find((t) => t.id === p.taskId && !t.deleted);
+        return r
+          ? [{ taskId: r.id, from: p.from, to: p.to, title: r.title, categoryId: r.categoryId, difficulty: r.difficulty,
+              duration: r.durationMin, created: r.createdAt ?? p.from, done: r.done }]
+          : [];
+      }),
+      moods: Object.entries(db.notes)
+        .filter(([d, n]) => n.mood !== null && d <= today())
+        .map(([date, n]) => ({ date, mood: n.mood! }))
+        .sort((a, b) => a.date.localeCompare(b.date)),
     };
   },
   retention_preview: ({ days }) => {
     const cut = addDays(today(), -days);
-    return db.tasks.filter((t) => t.done && (t.date ?? "9") < cut).length + (db.missed ?? []).filter((m) => m.date < cut).length;
+    return db.tasks.filter((t) => (t.done || t.skipped) && (t.date ?? "9") < cut).length + (db.missed ?? []).filter((m) => m.date < cut).length
+      + Object.keys(db.notes).filter((d) => d < cut).length;
   },
   set_history_retention: ({ value }) => {
     db.settings.history_retention = value;
     if (value === "all") return 0;
     const cut = addDays(today(), -Number(value));
     const before = db.tasks.length;
-    db.tasks = db.tasks.filter((t) => !(t.done && t.date && t.date < cut));
+    db.tasks = db.tasks.filter((t) => !((t.done || t.skipped) && t.date && t.date < cut));
     db.missed = (db.missed ?? []).filter((m) => m.date >= cut);
+    db.postponements = db.postponements.filter((p) => p.from >= cut);
+    Object.keys(db.notes).filter((d) => d < cut).forEach((d) => delete db.notes[d]);
     return before - db.tasks.length;
   },
   set_backup_keep: ({ value }) => void (db.settings.backup_keep = value),
@@ -370,7 +467,7 @@ function mockStats(from: string): Stats {
   const horizon = addDays(t, 14);
   const days = new Map<string, DayStat>();
   const blank = (date: string): DayStat => ({
-    date, total: 0, done: 0, dailyTotal: 0, dailyDone: 0, missed: 0, minutesPlanned: 0, minutesDone: 0,
+    date, total: 0, done: 0, skipped: 0, postponed: 0, mood: null, dailyTotal: 0, dailyDone: 0, dailySkipped: 0, missed: 0, minutesPlanned: 0, minutesDone: 0,
   });
   const live = db.tasks.filter((r) => !r.deleted);
   for (const r of live) {
@@ -378,9 +475,11 @@ function mockStats(from: string): Stats {
     const d = days.get(r.date) ?? blank(r.date);
     d.total++;
     if (r.done) d.done++;
+    if (r.skipped) d.skipped++;
     if (r.kind === "daily") {
       d.dailyTotal++;
       if (r.done) d.dailyDone++;
+      if (r.skipped) d.dailySkipped++;
     }
     d.minutesPlanned += r.durationMin ?? 0;
     if (r.done) d.minutesDone += r.durationMin ?? 0;
@@ -390,6 +489,18 @@ function mockStats(from: string): Stats {
     const d = days.get(m.date) ?? blank(m.date);
     d.missed++;
     days.set(m.date, d);
+  }
+  const livePost = db.postponements.filter((p) => live.some((r) => r.id === p.taskId));
+  for (const p of livePost) {
+    const d = days.get(p.from) ?? blank(p.from);
+    d.postponed++;
+    days.set(p.from, d);
+  }
+  for (const [date, n] of Object.entries(db.notes)) {
+    if (n.mood === null || date > t) continue;
+    const d = days.get(date) ?? blank(date);
+    d.mood = n.mood;
+    days.set(date, d);
   }
   const doneDate = (r: Row) => r.date ?? r.doneAt?.slice(0, 10) ?? "";
   const doneInRange = live.filter((r) => r.done && doneDate(r) >= from && doneDate(r) <= t);
@@ -426,12 +537,42 @@ function mockStats(from: string): Stats {
       templateId: tpl.id, title: tpl.title, active: tpl.active,
       done: [...set].filter((d) => d >= from && d <= t).length,
       missed: (db.missed ?? []).filter((m) => m.templateId === tpl.id && m.date >= from && m.date <= t).length,
+      skipped: live.filter((r) => r.templateId === tpl.id && r.skipped && r.date! >= from && r.date! <= t).length,
       currentStreak, bestStreak,
     };
   });
+  const dayInRange = live.filter((r) => r.date && r.date >= from && r.date <= t);
+  const skippedInRange = dayInRange.filter((r) => r.skipped);
+  const reasons = ["time", "obsolete", "motivation", "other"];
+  const skipReasons = Array(5).fill(0);
+  skippedInRange.forEach((r) => skipReasons[r.skipReason ? reasons.indexOf(r.skipReason) : 4]++);
+  const postInRange = livePost.filter((p) => p.from >= from && p.from <= t);
+  const planned = [
+    ...dayInRange.map((r) => ({ r, pp: false })),
+    ...postInRange.map((p) => ({ r: live.find((x) => x.id === p.taskId)!, pp: true })),
+  ];
+  const group = (key: (r: Row) => string) => {
+    const m = new Map<string, SkipGroup>();
+    for (const { r, pp } of planned) {
+      const k = key(r);
+      const g = m.get(k) ?? { categoryId: r.categoryId, title: r.title.trim(), skipped: 0, postponed: 0, total: 0 };
+      g.total++;
+      if (pp) g.postponed++;
+      else if (r.skipped) g.skipped++;
+      m.set(k, g);
+    }
+    const n = (g: SkipGroup) => g.skipped + g.postponed;
+    return [...m.values()].filter((g) => n(g) > 0).sort((a, b) => n(b) - n(a) || b.total - a.total);
+  };
   return {
     today: t,
     firstUse: db.settings.first_use ?? t,
+    skipReasons,
+    skippedCategories: group((r) => String(r.categoryId)).map((g) => ({ ...g, title: "" })),
+    skippedTitles: group((r) => r.title.trim().toLowerCase()).slice(0, 5),
+    postponedTotal: postInRange.length,
+    postponedLaterDone: postInRange.filter((p) => live.find((x) => x.id === p.taskId)!.done).length,
+    postponedToGeneral: postInRange.filter((p) => p.to === null).length,
     days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)),
     categories: [...catMap.values()].sort((a, b) => b.done - a.done),
     templates: templatesStats,
@@ -440,7 +581,7 @@ function mockStats(from: string): Stats {
     generalDone: doneInRange.filter((r) => !r.date).length,
     subtasksDone: db.subtasks.filter((x) => x.done).length,
     generalOpen: live.filter((r) => !r.date && !r.done).length,
-    overdueOpen: live.filter((r) => r.kind === "manual" && !r.done && r.date && r.date < t).length,
+    overdueOpen: live.filter((r) => r.kind === "manual" && !r.done && !r.skipped && r.date && r.date < t).length,
     activeTemplates: db.templates.filter((x) => x.active).length,
   };
 }
@@ -449,6 +590,16 @@ function mockStats(from: string): Stats {
 (window as unknown as { __dailoSeedDemo?: (days?: number) => void }).__dailoSeedDemo = (span = 125) => {
   let seed = 7;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  // eigener Zufall für „Übersprungen“, damit der übrige Verlauf unverändert bleibt
+  let seed2 = 11;
+  const rnd2 = () => ((seed2 = (seed2 * 16807) % 2147483647) / 2147483647);
+  // … und für Verschieben/Stimmung
+  let seed3 = 23;
+  const rnd3 = () => ((seed3 = (seed3 * 16807) % 2147483647) / 2147483647);
+  const skipStamp = (date: string) =>
+    rnd2() < 0.6
+      ? new Date(`${date}T${18 + Math.floor(rnd2() * 4)}:${String(Math.floor(rnd2() * 59)).padStart(2, "0")}:00`).toISOString()
+      : new Date(`${addDays(date, 1 + Math.floor(rnd2() * 3))}T08:30:00`).toISOString();
   const t = today();
   db.settings.first_use = addDays(t, -span);
   const routines = ["Supplemente nehmen", "Sport machen", "Lesen", "Zimmer aufräumen"];
@@ -465,8 +616,11 @@ function mockStats(from: string): Stats {
     const wd = new Date(date + "T12:00").getDay();
     const busy = wd === 0 ? 0.35 : wd === 6 ? 0.55 : wd === 2 || wd === 3 ? 1.35 : 1;
     const diligence = 0.55 + 0.4 * Math.min(1, (span - i) / span + 0.3);
+    let sportDone = false;
+    const dayRows: Row[] = [];
     tplIds.forEach((tplId, k) => {
       const done = rnd() < [0.92, 0.62, 0.75, 0.5][k] * (wd === 0 ? 0.85 : 1);
+      if (k === 1) sportDone = done;
       const tpl = db.templates.find((x) => x.id === tplId)!;
       if (done) {
         const h = [8, 18, 21, 19][k] + Math.floor(rnd() * 2);
@@ -474,6 +628,12 @@ function mockStats(from: string): Stats {
           doneAt: new Date(`${date}T${String(h).padStart(2, "0")}:${String(Math.floor(rnd() * 59)).padStart(2, "0")}:00`).toISOString(),
           position: k - 10, kind: "daily", templateId: tplId, sourceTaskId: null, deleted: false,
           difficulty: tpl.difficulty, durationMin: tpl.durationMin });
+      } else if (rnd2() < [0, 0.5, 0.3, 0.15][k]) {
+        // bewusst ausgelassen (z. B. Sport bei Krankheit) – nicht vergessen
+        db.tasks.push({ id: nextId(), title: tpl.title, notes: "", categoryId: tpl.categoryId, date, done: false,
+          position: k - 10, kind: "daily", templateId: tplId, sourceTaskId: null, deleted: false,
+          difficulty: tpl.difficulty, durationMin: tpl.durationMin, skipped: true, skippedAt: skipStamp(date),
+          skipReason: rnd2() < 0.75 ? (rnd2() < 0.6 ? "time" : "motivation") : null });
       } else db.missed.push({ date, templateId: tplId, title: tpl.title });
       db.generations.push(`${tplId}|${date}`);
     });
@@ -492,11 +652,42 @@ function mockStats(from: string): Stats {
       if (rnd() < 0.25)
         for (let s = 0; s < 3; s++)
           db.subtasks.push({ id: nextId(), taskId: tid, title: `Schritt ${s + 1}`, done: done || rnd() < 0.3, position: s });
-      db.tasks.push({ id: tid, title, notes: rnd() < 0.3 ? "Notiz" : "", categoryId: 1 + Math.floor(rnd() * 5), date, done,
+      const r: Row = { id: tid, title, notes: rnd() < 0.3 ? "Notiz" : "", categoryId: 1 + Math.floor(rnd() * 5), date, done,
         createdAt: addDays(date, -ahead),
         doneAt: done ? new Date(`${date}T${String(h).padStart(2, "0")}:${String(Math.floor(rnd() * 59)).padStart(2, "0")}:00`).toISOString() : null,
         position: k, kind: "manual", templateId: null, sourceTaskId: null, deleted: done ? false : rnd() < 0.96,
-        difficulty, durationMin });
+        difficulty, durationMin };
+      // Nicht Geschafftes wird öfter bewusst übersprungen – lange/schwere Aufgaben und die Wäsche besonders
+      const skipP = title === "Wäsche waschen" ? 0.85 : 0.35 + (durationMin && durationMin >= 90 ? 0.25 : 0) + (difficulty && difficulty >= 8 ? 0.15 : 0);
+      if (!done && rnd2() < skipP) {
+        const why = rnd2();
+        Object.assign(r, {
+          deleted: false, skipped: true, skippedAt: skipStamp(date),
+          skipReason: durationMin && durationMin >= 90 && why < 0.7 ? "time"
+            : difficulty && difficulty >= 8 && why < 0.6 ? "motivation"
+            : why < 0.3 ? "time" : why < 0.55 ? "obsolete" : why < 0.75 ? "motivation" : why < 0.82 ? "other" : null,
+        });
+      } else if (!done && rnd3() < (title === "Bericht schreiben" ? 0.9 : 0.5) && i > 1) {
+        // aufgeschoben: auf morgen (selten in „Allgemein“), später oft doch erledigt
+        const toGeneral = rnd3() < 0.1;
+        const to = toGeneral ? null : addDays(date, 1);
+        const later = !toGeneral && rnd3() < 0.65;
+        Object.assign(r, {
+          deleted: false, date: to, done: later,
+          doneAt: later ? new Date(`${to}T${String(10 + Math.floor(rnd3() * 8)).padStart(2, "0")}:15:00`).toISOString() : null,
+        });
+        if (!later && !toGeneral) r.deleted = rnd3() < 0.7;
+        if (!r.deleted) db.postponements.push({ taskId: r.id, from: date, to });
+      }
+      db.tasks.push(r);
+      if (r.date === date) dayRows.push(r);
+    }
+    // Stimmung an ~75 % der Tage: besser an erfolgreichen Tagen, mit Sport und am Wochenende, montags schlechter
+    if (rnd3() < 0.75) {
+      const rate = dayRows.length ? dayRows.filter((x) => x.done).length / dayRows.length : 0.6;
+      const raw = 1.6 + rate * 2.2 + (sportDone ? 0.6 : 0) + (wd === 0 || wd === 6 ? 0.4 : 0) - (wd === 1 ? 0.6 : 0) + (rnd3() - 0.5) * 1.4;
+      const mood = Math.max(1, Math.min(5, Math.round(raw)));
+      db.notes[date] = { text: rnd3() < 0.3 ? "Notiz zum Tag" : "", mood, created: date };
     }
   }
   // ein paar allgemeine Aufgaben (offen und erledigt)
@@ -516,6 +707,9 @@ function mockStats(from: string): Stats {
         difficulty: 1 + Math.floor(rnd() * 10), durationMin: [30, 45, 60][Math.floor(rnd() * 3)] });
   }
   db.tasks = db.tasks.filter((r) => !r.deleted);
+  db.postponements = db.postponements.filter((p) => db.tasks.some((r) => r.id === p.taskId));
+  // eine im Voraus geschriebene Notiz für übermorgen
+  db.notes[addDays(t, 2)] = { text: "Geburtstag von Oma – Geschenk mitnehmen!", mood: null, created: addDays(t, -3) };
   generate(t);
   save();
 };

@@ -10,6 +10,8 @@ export interface Toast {
   message: string;
   tone?: "default" | "error";
   action?: { label: string; run: () => void | Promise<void> };
+  /** zusätzliche, kleine Auswahl unter der Meldung (z. B. Grund fürs Überspringen) */
+  choices?: { prompt: string; options: { label: string; run: () => void }[] };
 }
 
 interface AppStore {
@@ -43,10 +45,13 @@ interface AppStore {
   setSortMode: (m: SortMode) => void;
   toast: (t: Omit<Toast, "id">) => void;
   dismissToast: (id: number) => void;
+  /** Meldung bleibt stehen, solange der Mauszeiger darüber ist */
+  holdToast: (id: number, hold: boolean) => void;
   requestNewTask: () => void;
 }
 
 let toastSeq = 0;
+const toastTimers = new Map<number, number>();
 
 function applyTheme(theme: Theme) {
   const dark = theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -143,9 +148,18 @@ export const useStore = create<AppStore>((set, get) => ({
   toast: (t) => {
     const id = ++toastSeq;
     set((s) => ({ toasts: [...s.toasts.slice(-1), { ...t, id }] }));
-    setTimeout(() => get().dismissToast(id), t.action ? 6000 : 3500);
+    toastTimers.set(id, window.setTimeout(() => get().dismissToast(id), t.choices ? 9000 : t.action ? 6000 : 3500));
   },
-  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  dismissToast: (id) => {
+    window.clearTimeout(toastTimers.get(id));
+    toastTimers.delete(id);
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+  },
+  holdToast: (id, hold) => {
+    if (!get().toasts.some((t) => t.id === id)) return;
+    window.clearTimeout(toastTimers.get(id));
+    if (!hold) toastTimers.set(id, window.setTimeout(() => get().dismissToast(id), 3500));
+  },
   requestNewTask: () => set((s) => ({ focusNewTask: s.focusNewTask + 1 })),
 }));
 

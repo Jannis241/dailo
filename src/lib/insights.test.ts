@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addDays, fromIso } from "./dates";
 import { TOPICS, dailyOrder, generateInsights } from "./insights";
-import type { Category, FactTask, InsightData, Template } from "./types";
+import type { Category, FactPostponed, FactTask, InsightData, Template } from "./types";
 
 const TODAY = "2026-11-18";
 const cats: Category[] = [
@@ -13,8 +13,9 @@ const tpls: Template[] = [
   { id: 11, title: "Sport machen", notes: "", categoryId: null, active: true, position: 1, subtasks: [], difficulty: null, durationMin: null },
 ];
 
+let nextId = 1;
 const base = (p: Partial<FactTask>): FactTask => ({
-  date: null, daily: false, done: false, doneAt: null, created: TODAY, difficulty: null, duration: null,
+  id: nextId++, date: null, daily: false, done: false, doneAt: null, skipped: false, skippedAt: null, skipReason: null, created: TODAY, difficulty: null, duration: null,
   categoryId: null, templateId: null, title: "x", subtasks: 0, subtasksDone: 0, notes: false, ...p,
 });
 
@@ -24,14 +25,18 @@ function demo(): InsightData {
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const tasks: FactTask[] = [];
   const missed: InsightData["missed"] = [];
+  const postponed: FactPostponed[] = [];
+  const moods: InsightData["moods"] = [];
   const start = addDays(TODAY, -120);
   for (let d = start; d < TODAY; d = addDays(d, 1)) {
     const wd = (fromIso(d).getDay() + 6) % 7;
     // Supplemente: fast immer, morgens um 8
     if (rnd() < 0.95) tasks.push(base({ date: d, daily: true, done: true, doneAt: `${d} 08:0${Math.floor(rnd() * 9)}`, created: d, templateId: 10, title: "Supplemente nehmen" }));
     else missed.push({ date: d, templateId: 10 });
-    // Sport: sonntags fällt er fast immer aus
-    if (wd === 6 ? rnd() < 0.15 : rnd() < 0.8) tasks.push(base({ date: d, daily: true, done: true, doneAt: `${d} 18:30`, created: d, templateId: 11, title: "Sport machen" }));
+    // Sport: sonntags fällt er fast immer aus (vergessen), unter der Woche wird er bewusst übersprungen
+    const sport = wd === 6 ? rnd() < 0.15 : rnd() < 0.8;
+    if (sport) tasks.push(base({ date: d, daily: true, done: true, doneAt: `${d} 18:30`, created: d, templateId: 11, title: "Sport machen" }));
+    else if (wd !== 6) tasks.push(base({ date: d, daily: true, skipped: true, skippedAt: `${d} 20:00`, skipReason: "time", created: d, templateId: 11, title: "Sport machen" }));
     else missed.push({ date: d, templateId: 11 });
     // Dienstags viel zu tun; viel geplant → schlechtere Quote
     const n = wd === 1 ? 10 : wd >= 5 ? 2 : 4;
@@ -40,17 +45,34 @@ function demo(): InsightData {
       const p = (n >= 10 ? 0.55 : 0.92) * (difficulty >= 8 ? 0.7 : 1);
       const done = rnd() < p;
       const hour = difficulty >= 7 ? "09" : "16";
+      const duration = [15, 30, 60, 90][k % 4];
+      // Nicht Geschafftes: lange Aufgaben werden meist bewusst übersprungen (keine Zeit)
+      const skipped = !done && (duration >= 60 ? rnd() < 0.85 : rnd() < 0.15);
       tasks.push(base({
         date: d, done, doneAt: done ? `${d} ${hour}:${String(10 + k).padStart(2, "0")}` : null,
-        created: rnd() < 0.6 ? d : addDays(d, -2), difficulty, duration: [15, 30, 60, 90][k % 4],
+        skipped, skippedAt: skipped ? `${addDays(d, k % 3 === 0 ? 1 : 0)} 21:0${k % 10}` : null,
+        skipReason: skipped ? (duration >= 60 ? "time" : "obsolete") : null,
+        created: rnd() < 0.6 ? d : addDays(d, -2), difficulty, duration,
         categoryId: wd === 1 ? 1 : 2, title: k === 0 ? "Einkaufen" : `Aufgabe ${k}`, subtasks: k === 1 ? 3 : 0, subtasksDone: k === 1 && done ? 3 : 0,
       }));
+    }
+    // freitags wird der Bericht aufgeschoben (auf Montag) – meist dann erledigt
+    if (wd === 4) {
+      const later = rnd() < 0.7;
+      const t = base({ date: addDays(d, 3), done: later, doneAt: later ? `${addDays(d, 3)} 10:00` : null, created: d, title: "Bericht schreiben", duration: 90, categoryId: 1 });
+      if (addDays(d, 3) < TODAY) tasks.push(t);
+      postponed.push({ taskId: t.id, from: d, to: addDays(d, 3), title: t.title, categoryId: 1, difficulty: 6, duration: 90, created: d, done: later });
+    }
+    // Stimmung: mit Sport und am Wochenende besser, dienstags (voller Tag) schlechter
+    if (rnd() < 0.85) {
+      const raw = 2.4 + (sport ? 1.5 : 0) + (wd >= 5 ? 0.6 : 0) - (wd === 1 ? 1.2 : 0) + (rnd() - 0.5);
+      moods.push({ date: d, mood: Math.max(1, Math.min(5, Math.round(raw))) });
     }
   }
   tasks.push(base({ title: "Fahrrad reparieren", created: addDays(TODAY, -40) }));
   tasks.push(base({ title: "Buch kaufen", done: true, created: addDays(TODAY, -20), doneAt: `${addDays(TODAY, -12)} 17:00` }));
   tasks.push(base({ title: "Alte Aufgabe", date: addDays(TODAY, -9), created: addDays(TODAY, -9) }));
-  return { today: TODAY, firstUse: start, tasks, missed };
+  return { today: TODAY, firstUse: start, tasks, missed, postponed, moods };
 }
 
 describe("Erkenntnisse", () => {
@@ -87,10 +109,53 @@ describe("Erkenntnisse", () => {
     expect(byId("rhythmus.wochenende")?.title).toContain("Erholung");
   });
 
+  it("wertet Übersprungenes aus – ehrlich als nicht geschafft", () => {
+    expect(byId("uebersprungen.dauer")?.title).toMatch(/Lange Aufgaben überspringst du/);
+    expect(byId("uebersprungen.grund")?.title).toBe("Meistens fehlt die Zeit");
+    expect(byId("uebersprungen.bewusst-vs-vergessen")?.title).toBe("Sport machen: bewusst, Supplemente nehmen: vergessen");
+    expect(byId("uebersprungen.wochentag")?.title).toBe("Dienstags überspringst du am meisten");
+    expect(byId("uebersprungen.zeitpunkt")).toBeTruthy();
+    expect(byId("uebersprungen.entscheiden")).toBeTruthy();
+    expect(byId("uebersprungen.anteil")).toBeTruthy();
+    // übersprungene Aufgaben sind nicht „liegen geblieben“
+    const open = demo().tasks.filter((t) => !t.daily && !t.done && !t.skipped && t.date && t.date < TODAY).length;
+    const skippedToo = demo().tasks.filter((t) => !t.daily && t.skipped).length;
+    expect(skippedToo).toBeGreaterThan(10);
+    expect(byId("gewohnheiten.liegengeblieben")?.title).toBe(`${open} Aufgaben liegen geblieben`);
+  });
+
+  it("Verschieben zählt als nicht geschafft und hat eigene Erkenntnisse", () => {
+    expect(byId("verschoben.klassiker")?.title).toBe("Am häufigsten aufgeschoben: Bericht schreiben");
+    expect(byId("verschoben.wochentag")?.title).toBe("Freitags schiebst du am meisten auf");
+    expect(byId("verschoben.spaeter-erledigt")?.title).toBe("Aufgeschoben ist nicht aufgehoben");
+    expect(byId("verschoben.ziel")).toBeTruthy();
+    expect(byId("uebersprungen.entscheiden")?.text).toMatch(/verschiebst \d+ % auf später/);
+    // Freitag: die Verschiebung senkt die Quote (rhythmus.quote-wochentag sieht den Freitag nicht als besten Tag)
+    expect(byId("rhythmus.quote-wochentag")?.title).not.toContain("Freitag");
+  });
+
+  it("Stimmung: Zusammenhänge mit Routinen, Wochentagen und Erfolg", () => {
+    expect(byId("stimmung.routine.11")?.title).toBe("Mit Sport machen geht's dir besser");
+    expect(byId("stimmung.wochentag")?.text).toMatch(/dienstags nur bei/);
+    expect(byId("stimmung.quote")).toBeTruthy();
+    expect(byId("stimmung.schnitt")).toBeTruthy();
+    for (const i of insights.filter((x) => x.topic === "stimmung")) expect(i.text).not.toMatch(/NaN|undefined/);
+  });
+
+  it("übersprungene Dailys senken die Quote der Routine", () => {
+    const sport = byId("routinen.schwaechste") ?? byId("routinen.zuverlaessigste");
+    expect(sport).toBeTruthy();
+    expect(byId("routinen.zuverlaessigste")?.text).toContain("Supplemente");
+  });
+
   it("bleibt bei wenig Daten still statt Unsinn zu behaupten", () => {
-    const few = generateInsights({ today: TODAY, firstUse: TODAY, tasks: [base({ date: TODAY, title: "A" })], missed: [] }, cats, tpls);
+    const few = generateInsights(
+      { today: TODAY, firstUse: TODAY, tasks: [base({ date: TODAY, title: "A" })], missed: [], postponed: [], moods: [{ date: TODAY, mood: 4 }] },
+      cats,
+      tpls,
+    );
     expect(few.length).toBeLessThanOrEqual(1);
-    expect(generateInsights({ today: TODAY, firstUse: TODAY, tasks: [], missed: [] }, [], [])).toEqual([]);
+    expect(generateInsights({ today: TODAY, firstUse: TODAY, tasks: [], missed: [], postponed: [], moods: [] }, [], [])).toEqual([]);
   });
 });
 

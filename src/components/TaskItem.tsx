@@ -1,17 +1,18 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
-  ArrowRight, CalendarClock, CalendarPlus, ChevronDown, ChevronLeft, Ellipsis, GripVertical, Inbox,
-  ListChecks, Repeat, Sun, Tag, TextAlignStart, Trash,
+  ArrowRight, CalendarClock, CalendarPlus, Check, ChevronDown, ChevronLeft, Ellipsis, GripVertical, Inbox,
+  ListChecks, MessageSquareText, Repeat, SkipForward, Sun, TextAlignStart, Trash, Undo2,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { memo, useEffect, useRef, useState, type HTMLAttributes } from "react";
-import { copyToDay, deleteTask, moveTask } from "../lib/actions";
+import { Fragment, memo, useEffect, useRef, useState, type HTMLAttributes } from "react";
+import { copyToDay, deleteTask, moveTask, skipTasks, unskipTask } from "../lib/actions";
 import { api } from "../lib/api";
 import { addDays, formatRelative, formatShort } from "../lib/dates";
+import { SKIP_REASONS, canSkip, reasonLabel } from "../lib/skip";
 import { attempt, useStore } from "../lib/store";
-import type { Task } from "../lib/types";
-import { CategoryChips, CategoryLabel, CategoryMenuList } from "./CategoryPicker";
+import type { SkipReason, Task } from "../lib/types";
+import { CategoryChips, CategoryLabel } from "./CategoryPicker";
 import { Checkbox } from "./Checkbox";
 import { DatePicker } from "./DatePicker";
 import { EffortFields, EffortMeta } from "./Effort";
@@ -77,8 +78,9 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps }: Pro
   const subDone = task.subtasks.filter((s) => s.done).length;
   const allSubsDone = task.subtasks.length > 0 && subDone === task.subtasks.length;
   const nextPlanned = task.plannedDates.find((d) => d >= today);
+  const skipped = task.skipped && !checked;
   const hasMeta =
-    task.kind === "daily" || category || task.subtasks.length > 0 || task.notes.trim() || nextPlanned || context === "overdue" ||
+    skipped || task.kind === "daily" || category || task.subtasks.length > 0 || task.notes.trim() || nextPlanned || context === "overdue" ||
     task.difficulty !== null || task.durationMin !== null;
 
   return (
@@ -122,8 +124,13 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps }: Pro
             )}
             <Checkbox
               checked={checked}
+              skipped={skipped}
               onChange={toggle}
-              label={`„${task.title}“ als ${checked ? "unerledigt" : "erledigt"} markieren`}
+              label={
+                skipped
+                  ? `„${task.title}“ übersprungen – doch als erledigt markieren`
+                  : `„${task.title}“ als ${checked ? "unerledigt" : "erledigt"} markieren`
+              }
             />
             <div className="min-w-0 flex-1">
               {expanded ? (
@@ -131,7 +138,7 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps }: Pro
               ) : (
                 <div
                   className={`truncate text-[14px] transition-colors duration-200 ${
-                    checked ? "text-ink-3 line-through decoration-ink-3/50" : "text-ink"
+                    checked ? "text-ink-3 line-through decoration-ink-3/50" : skipped ? "text-ink-3" : "text-ink"
                   }`}
                 >
                   {task.title}
@@ -139,6 +146,12 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps }: Pro
               )}
               {hasMeta && (
                 <div className="mt-0.5 flex min-w-0 items-center gap-3 overflow-hidden text-[12px] text-ink-3">
+                  {skipped && (
+                    <span className="inline-flex shrink-0 items-center gap-1 text-ink-2" title="Bewusst übersprungen">
+                      <SkipForward size={11} strokeWidth={2.2} />
+                      {reasonLabel(task.skipReason) ?? "Übersprungen"}
+                    </span>
+                  )}
                   {task.kind === "daily" && (
                     <span className="inline-flex items-center gap-1 text-accent-text/80" title="Daily Aufgabe – wiederholt sich jeden Tag">
                       <Repeat size={11} strokeWidth={2.2} />
@@ -251,6 +264,7 @@ function TitleInput({ task }: { task: Task }) {
 function TaskDetails({ task }: { task: Task }) {
   return (
     <div className="space-y-4 border-t border-line px-4 pb-4 pt-3.5 pl-[46px]">
+      {task.skipped && <SkipReasonField task={task} />}
       <NotesField
         value={task.notes}
         onSave={(notes) => attempt(() => api.updateTaskNotes(task.id, notes))}
@@ -282,6 +296,42 @@ function TaskDetails({ task }: { task: Task }) {
         <CategoryChips value={task.categoryId} onChange={(id) => attempt(() => api.setTaskCategory(task.id, id))} />
       </section>
     </div>
+  );
+}
+
+/** Grund einer übersprungenen Aufgabe – jederzeit änderbar, nie Pflicht. */
+function SkipReasonField({ task }: { task: Task }) {
+  const set = (r: SkipReason | null) => attempt(() => api.setSkipReason(task.id, r));
+  return (
+    <section>
+      <SectionLabel>Übersprungen – Grund (freiwillig)</SectionLabel>
+      <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Grund fürs Überspringen">
+        {SKIP_REASONS.map((r) => {
+          const active = task.skipReason === r.key;
+          return (
+            <button
+              key={r.key}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => set(active ? null : r.key)}
+              className={`h-7 rounded-full border px-3 text-[12px] font-medium transition-colors ${
+                active ? "border-transparent bg-accent-soft text-accent-text" : "border-line-strong text-ink-2 hover:bg-surface-2 hover:text-ink"
+              }`}
+            >
+              {r.label}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => unskipTask(task)}
+          className="ml-1 inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-ink-2 hover:bg-surface-2 hover:text-ink"
+        >
+          <Undo2 size={13} /> Wieder öffnen
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -334,7 +384,7 @@ export function NotesField({ value, onSave }: { value: string; onSave: (v: strin
   );
 }
 
-type MenuPage = "main" | "date" | "category";
+type MenuPage = "main" | "date" | "reason";
 
 function TaskMenu({ task, context, visible }: { task: Task; context: TaskContext; visible: boolean }) {
   const today = useStore((s) => s.today);
@@ -349,6 +399,7 @@ function TaskMenu({ task, context, visible }: { task: Task; context: TaskContext
   const tomorrow = addDays(today, 1);
   const isGeneral = context === "general";
   const isDaily = task.kind === "daily";
+  const skippable = canSkip(task, today);
   /** Allgemeine Aufgaben werden kopiert, Tagesaufgaben verschoben. */
   const toDay = (date: string) => {
     close();
@@ -372,61 +423,102 @@ function TaskMenu({ task, context, visible }: { task: Task; context: TaskContext
       <Popover open={open} onClose={close} anchor={anchor} width={page === "date" ? 264 : 236}>
         {page === "main" && (
           <div>
-            {!isDaily && (
-              <>
-                <MenuLabel>{isGeneral ? "Einplanen (als Kopie)" : "Verschieben"}</MenuLabel>
-                {task.date !== today && (
-                  <MenuItem icon={<Sun size={15} />} onClick={() => toDay(today)}>
-                    {isGeneral ? "Für heute" : "Auf heute"}
-                  </MenuItem>
-                )}
-                {task.date !== tomorrow && (
-                  <MenuItem icon={<ArrowRight size={15} />} onClick={() => toDay(tomorrow)}>
-                    {isGeneral ? "Für morgen" : "Auf morgen"}
-                  </MenuItem>
-                )}
-                <MenuItem icon={<CalendarPlus size={15} />} onClick={() => setPage("date")}>
-                  Anderer Tag …
-                </MenuItem>
-                {!isGeneral && (
+            {[
+              task.skipped && (
+                <Fragment key="skipped">
+                  <MenuLabel>Übersprungen</MenuLabel>
                   <MenuItem
-                    icon={<Inbox size={15} />}
+                    icon={<Undo2 size={15} />}
                     onClick={() => {
                       close();
-                      moveTask(task, null);
+                      unskipTask(task);
                     }}
                   >
-                    Später erledigen
+                    Wieder öffnen
                   </MenuItem>
-                )}
-                <MenuSeparator />
-              </>
-            )}
-            <MenuItem icon={<Tag size={15} />} onClick={() => setPage("category")}>
-              Kategorie …
-            </MenuItem>
-            {isDaily && task.templateId !== null && (
+                  <MenuItem
+                    icon={<MessageSquareText size={15} />}
+                    onClick={() => setPage("reason")}
+                    hint={reasonLabel(task.skipReason) ?? undefined}
+                  >
+                    Grund …
+                  </MenuItem>
+                </Fragment>
+              ),
+              !isDaily && !task.skipped && (
+                <Fragment key="move">
+                  <MenuLabel>{isGeneral ? "Einplanen (als Kopie)" : "Verschieben"}</MenuLabel>
+                  {task.date !== today && (
+                    <MenuItem icon={<Sun size={15} />} onClick={() => toDay(today)}>
+                      {isGeneral ? "Für heute" : "Auf heute"}
+                    </MenuItem>
+                  )}
+                  {task.date !== tomorrow && (
+                    <MenuItem icon={<ArrowRight size={15} />} onClick={() => toDay(tomorrow)}>
+                      {isGeneral ? "Für morgen" : "Auf morgen"}
+                    </MenuItem>
+                  )}
+                  <MenuItem icon={<CalendarPlus size={15} />} onClick={() => setPage("date")}>
+                    Anderer Tag …
+                  </MenuItem>
+                  {!isGeneral && (
+                    <MenuItem
+                      icon={<Inbox size={15} />}
+                      onClick={() => {
+                        close();
+                        moveTask(task, null);
+                      }}
+                    >
+                      Später erledigen
+                    </MenuItem>
+                  )}
+                </Fragment>
+              ),
+              (skippable || (isDaily && task.templateId !== null)) && (
+                <Fragment key="more">
+                  {skippable && (
+                    <MenuItem
+                      icon={<SkipForward size={15} />}
+                      onClick={() => {
+                        close();
+                        skipTasks([task]);
+                      }}
+                    >
+                      Überspringen
+                    </MenuItem>
+                  )}
+                  {isDaily && task.templateId !== null && (
+                    <MenuItem
+                      icon={<Repeat size={15} />}
+                      onClick={() => {
+                        close();
+                        setView("daily");
+                      }}
+                    >
+                      Daily Vorlage bearbeiten
+                    </MenuItem>
+                  )}
+                </Fragment>
+              ),
               <MenuItem
-                icon={<Repeat size={15} />}
+                key="delete"
+                danger
+                icon={<Trash size={15} />}
                 onClick={() => {
                   close();
-                  setView("daily");
+                  deleteTask(task);
                 }}
               >
-                Daily Vorlage bearbeiten
-              </MenuItem>
-            )}
-            <MenuSeparator />
-            <MenuItem
-              danger
-              icon={<Trash size={15} />}
-              onClick={() => {
-                close();
-                deleteTask(task);
-              }}
-            >
-              Löschen
-            </MenuItem>
+                Löschen
+              </MenuItem>,
+            ]
+              .filter(Boolean)
+              .map((group, i) => (
+                <Fragment key={i}>
+                  {i > 0 && <MenuSeparator />}
+                  {group}
+                </Fragment>
+              ))}
           </div>
         )}
         {page === "date" && (
@@ -435,16 +527,21 @@ function TaskMenu({ task, context, visible }: { task: Task; context: TaskContext
             <DatePicker today={today} value={task.date} min={today} onSelect={toDay} />
           </div>
         )}
-        {page === "category" && (
+        {page === "reason" && (
           <div>
-            <BackButton onClick={() => setPage("main")} label="Kategorie" />
-            <CategoryMenuList
-              value={task.categoryId}
-              onChange={(id) => {
-                close();
-                attempt(() => api.setTaskCategory(task.id, id));
-              }}
-            />
+            <BackButton onClick={() => setPage("main")} label="Grund fürs Überspringen" />
+            {[...SKIP_REASONS, { key: null, label: "Ohne Grund" }].map((r) => (
+              <MenuItem
+                key={r.label}
+                onClick={() => {
+                  close();
+                  attempt(() => api.setSkipReason(task.id, r.key));
+                }}
+                trailing={task.skipReason === r.key ? <Check size={14} className="text-accent" /> : undefined}
+              >
+                {r.label}
+              </MenuItem>
+            ))}
           </div>
         )}
       </Popover>

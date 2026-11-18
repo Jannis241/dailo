@@ -472,7 +472,7 @@ function PrivacySection() {
           <>
             {count > 0 ? (
               <>
-                <b className="font-medium text-ink">{count} {count === 1 ? "Eintrag" : "Einträge"}</b> (erledigte Aufgaben und Statistik-Daten), die älter als {opt.label} sind, werden sofort und endgültig gelöscht. Die Statistik reicht danach nur noch so weit zurück.
+                <b className="font-medium text-ink">{count} {count === 1 ? "Eintrag" : "Einträge"}</b> (erledigte und übersprungene Aufgaben, Statistik-Daten und Tagesnotizen), die älter als {opt.label} sind, werden sofort und endgültig gelöscht. Die Statistik reicht danach nur noch so weit zurück.
               </>
             ) : (
               <>Aktuell ist nichts älter als {opt.label}. Ab jetzt wird Älteres automatisch gelöscht.</>
@@ -536,7 +536,7 @@ function PrivacySection() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="text-[13px]">Verlauf aufbewahren</div>
-              <div className="text-[12px] text-ink-3">Erledigte Aufgaben und Statistik-Daten</div>
+              <div className="text-[12px] text-ink-3">Erledigte und übersprungene Aufgaben, Statistik-Daten, Tagesnotizen</div>
             </div>
             <Segmented label="Verlauf aufbewahren" options={RETENTION} value={retention} onChange={changeRetention} />
           </div>

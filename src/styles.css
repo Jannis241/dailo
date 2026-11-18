@@ -26,6 +26,7 @@
   /* Diagramme: feste, geprüfte Farben (unabhängig von der Akzentfarbe) */
   --chart-1: #6c5ce7;
   --chart-2: #d9a24a;
+  --chart-3: #2a9d8f;     /* übersprungen */
   --heat-0: #eceae4;
   --heat-1: #d3cdf7;
   --heat-2: #ab9ff1;
@@ -64,6 +65,7 @@
 
   --chart-1: #8b7cff;
   --chart-2: #c0883c;
+  --chart-3: #34a597;
   --heat-0: #26262c;
   --heat-1: #3a3463;
   --heat-2: #574ba3;

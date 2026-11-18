@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  BackupInfo, InsightData, Stats, Category, DataInfo, DaySummary, InitInfo, Subtask, Task, Template, TemplateSubtask,
+  BackupInfo, InsightData, Stats, Category, DataInfo, DaySummary, InitInfo, DayNote, Postponed, SkipReason, Subtask, Task, Template, TemplateSubtask,
 } from "./types";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -29,12 +29,21 @@ export const api = {
   updateTaskNotes: (id: number, notes: string) => call<void>("update_task_notes", { id, notes }),
   setTaskCategory: (id: number, categoryId: number | null) => call<void>("set_task_category", { id, categoryId }),
   setTaskDone: (id: number, done: boolean) => call<void>("set_task_done", { id, done }),
+  /** Bewusst nicht gemacht – bleibt für die Statistik erhalten. */
+  skipTasks: (ids: number[], reason: SkipReason | null) => call<void>("skip_tasks", { ids, reason }),
+  unskipTasks: (ids: number[]) => call<void>("unskip_tasks", { ids }),
+  setSkipReason: (id: number, reason: SkipReason | null) => call<void>("set_skip_reason", { id, reason }),
   setTaskDifficulty: (id: number, difficulty: number | null) => call<void>("set_task_difficulty", { id, difficulty }),
   setTaskDuration: (id: number, durationMin: number | null) => call<void>("set_task_duration", { id, durationMin }),
   deleteTask: (id: number) => call<void>("delete_task", { id }),
   restoreTask: (id: number) => call<void>("restore_task", { id }),
   /** Verschiebt dieselbe Aufgabe (keine Kopie). `null` = in die allgemeinen Aufgaben. */
   moveTask: (id: number, date: string | null) => call<Task>("move_task", { id, date }),
+  /** Aufgaben, die von diesem Tag weg verschoben wurden */
+  listPostponed: (date: string) => call<Postponed[]>("list_postponed", { date }),
+  getDayNote: (date: string) => call<DayNote | null>("get_day_note", { date }),
+  setDayNoteText: (date: string, text: string) => call<void>("set_day_note_text", { date, text }),
+  setDayMood: (date: string, mood: number | null) => call<void>("set_day_mood", { date, mood }),
   /** Erzeugt eine unabhängige Kopie auf dem Tag. */
   copyTaskToDay: (id: number, date: string) => call<Task>("copy_task_to_day", { id, date }),
   reorderTasks: (ids: number[]) => call<void>("reorder_tasks", { ids }),

@@ -8,9 +8,11 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { formatShort, weekdayShort } from "../lib/dates";
 import type { HeatCell } from "../lib/stats";
 
+/** Feste Reihenfolge beim Stapeln: erledigt · übersprungen · offen geblieben. */
 export const CHART = {
   done: "var(--chart-1)",
   open: "var(--chart-2)",
+  skipped: "var(--chart-3)",
 };
 
 function useWidth<T extends HTMLElement>() {

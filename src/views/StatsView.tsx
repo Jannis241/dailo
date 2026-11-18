@@ -1,4 +1,4 @@
-import { CalendarRange, CheckCheck, Flame, Repeat, ShieldCheck, Sparkles, Target, Timer, Trophy } from "lucide-react";
+import { CalendarRange, CheckCheck, Flame, Repeat, ShieldCheck, SkipForward, Smile, Sparkles, Target, Timer, Trophy } from "lucide-react";
 import { generateInsights } from "../lib/insights";
 import { useMemo, useState, type ReactNode } from "react";
 import { BarList, CHART, ColumnChart, Heatmap, Legend, type Column } from "../components/charts";
@@ -12,6 +12,8 @@ import {
   RANGES, buckets, formatHours, granularityFor, heatmap, isActive, isDailyPerfect, isPerfect, num, pct,
   rangeStart, streak, summarize, weekdayProfile, type Range,
 } from "../lib/stats";
+import { MOODS, moodOf } from "../lib/mood";
+import { SKIP_REASONS } from "../lib/skip";
 import { useLive, useStore } from "../lib/store";
 import type { Stats } from "../lib/types";
 
@@ -143,7 +145,12 @@ function StatsBody({ all, stats, from }: { all: Stats; stats: Stats; from: strin
 
       {/* Kennzahlen im Zeitraum */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Tile icon={<CheckCheck size={14} />} label="Erledigt" value={sum.done.toLocaleString("de-DE")} sub={`von ${sum.planned.toLocaleString("de-DE")} geplanten`} />
+        <Tile
+          icon={<CheckCheck size={14} />}
+          label="Erledigt"
+          value={sum.done.toLocaleString("de-DE")}
+          sub={`von ${sum.planned.toLocaleString("de-DE")} geplanten`}
+        />
         <Tile
           icon={<Target size={14} />}
           label="Erfüllungsquote"
@@ -216,6 +223,10 @@ function StatsBody({ all, stats, from }: { all: Stats; stats: Stats; from: strin
         </Card>
       </div>
 
+      <Skipped stats={stats} rate={sum.skipRate} />
+
+      {all.days.some((d) => d.mood) && <Mood stats={stats} from={from} />}
+
       {stats.templates.length > 0 && <Dailies stats={stats} />}
 
       <div className="grid grid-cols-3 gap-3">
@@ -236,18 +247,25 @@ function History({ stats, from }: { stats: Stats; from: string }) {
   const gran = granularityFor(from, stats.today);
   const series = [
     { label: "Erledigt", color: CHART.done },
+    { label: "Übersprungen & verschoben", color: CHART.skipped },
     { label: "Offen geblieben", color: CHART.open },
   ];
   const cols: Column[] = buckets(stats.days, from, stats.today, gran).map((b) => ({
     key: b.key,
     label: b.label,
     title: b.title,
-    values: [b.done, b.open],
+    values: [b.done, b.skipped, b.open],
     note:
       b.key === stats.today
         ? "Heute – der Tag läuft noch"
-        : b.done + b.open
-          ? `Quote: ${pct(b.done / (b.done + b.open))}`
+        : b.done + b.skipped + b.open
+          ? [
+              `Quote: ${pct(b.done / (b.done + b.skipped + b.open))}`,
+              b.skipped - b.postponed > 0 && `${b.skipped - b.postponed} übersprungen`,
+              b.postponed > 0 && `${b.postponed} verschoben`,
+            ]
+              .filter(Boolean)
+              .join(" · ")
           : undefined,
   }));
   const todayKey = gran === "day" ? stats.today : undefined;
@@ -258,7 +276,7 @@ function History({ stats, from }: { stats: Stats; from: string }) {
         <Legend series={series} />
       </div>
       <div className="mt-4">
-        <ColumnChart ariaLabel="Erledigte und offen gebliebene Aufgaben im Verlauf" columns={cols} series={series} height={210} highlight={todayKey} />
+        <ColumnChart ariaLabel="Erledigte, übersprungene und offen gebliebene Aufgaben im Verlauf" columns={cols} series={series} height={210} highlight={todayKey} />
       </div>
     </Card>
   );
@@ -268,6 +286,7 @@ function Weekdays({ stats, from }: { stats: Stats; from: string }) {
   const profile = weekdayProfile(stats.days, from, stats.today);
   const series = [
     { label: "Ø erledigt", color: CHART.done },
+    { label: "Ø übersprungen/verschoben", color: CHART.skipped },
     { label: "Ø offen geblieben", color: CHART.open },
   ];
   return (
@@ -287,7 +306,7 @@ function Weekdays({ stats, from }: { stats: Stats; from: string }) {
             key: p.label,
             label: p.label,
             title: p.name,
-            values: [p.avgDone, p.avgOpen],
+            values: [p.avgDone, p.avgSkipped, p.avgOpen],
             note: p.avgMinutes ? `Ø geplante Zeit: ${formatDuration(Math.round(p.avgMinutes))}` : undefined,
           }))}
         />
@@ -359,14 +378,16 @@ function Dailies({ stats }: { stats: Stats }) {
       <SectionTitle sub="Quote im Zeitraum · Serien insgesamt">Daily Aufgaben</SectionTitle>
       <div className="mt-3 divide-y divide-line">
         {rows.map((t) => {
-          const total = t.done + t.missed;
+          const total = t.done + t.missed + t.skipped;
           const q = total ? t.done / total : null;
           return (
             <div key={t.templateId} className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-1.5 py-2.5 sm:grid-cols-[minmax(0,1fr)_160px_auto] ${t.active ? "" : "opacity-55"}`}>
               <div className="min-w-0">
                 <div className="truncate text-[13px] text-ink">{t.title}</div>
                 <div className="text-[11.5px] text-ink-3">
-                  {t.done} von {total} Tagen{!t.active && " · pausiert"}
+                  {t.done} von {total} Tagen
+                  {t.skipped > 0 && ` · ${t.skipped}× bewusst ausgelassen`}
+                  {!t.active && " · pausiert"}
                 </div>
               </div>
               <div className="col-span-2 flex items-center gap-2.5 sm:col-span-1">
@@ -389,8 +410,150 @@ function Dailies({ stats }: { stats: Stats }) {
   );
 }
 
-function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <div className={`rounded-xl border border-line bg-surface shadow-card ${className}`}>{children}</div>;
+/** Was bewusst nicht gemacht wurde – und warum. */
+function Skipped({ stats, rate }: { stats: Stats; rate: number | null }) {
+  const categories = useStore((s) => s.categories);
+  const skipped = stats.skipReasons.reduce((a, b) => a + b, 0);
+  const postponed = stats.postponedTotal;
+  const dailySkipped = stats.templates.reduce((a, t) => a + t.skipped, 0);
+  const reasons = [...SKIP_REASONS.map((r) => r.label), "Ohne Grund"]
+    .map((label, i) => ({ key: label, label, value: stats.skipReasons[i] ?? 0, color: CHART.skipped }))
+    .filter((r) => r.value > 0)
+    .sort((a, b) => b.value - a.value);
+  const both = (g: { skipped: number; postponed: number }) => g.skipped + g.postponed;
+  const detail = (g: { skipped: number; postponed: number }) =>
+    [g.skipped && `${g.skipped}× übersprungen`, g.postponed && `${g.postponed}× verschoben`].filter(Boolean).join(" · ");
+  return (
+    <Card className="p-5" data-testid="skipped-card">
+      <SectionTitle icon={<SkipForward size={15} />} sub="Was du dir für einen Tag vorgenommen und dann nicht gemacht hast">
+        Übersprungen & verschoben
+      </SectionTitle>
+      {skipped + postponed === 0 ? (
+        <Empty>
+          Im Zeitraum nichts übersprungen oder verschoben. Was du an einem Tag nicht mehr machen willst, markierst du über „…“ → „Überspringen“ – oder du schiebst es auf später.
+        </Empty>
+      ) : (
+        <>
+          <div className="mt-4 flex flex-wrap gap-x-8 gap-y-3">
+            <MiniStat value={skipped.toLocaleString("de-DE")} label="übersprungen" />
+            <MiniStat value={postponed.toLocaleString("de-DE")} label="verschoben" />
+            {rate !== null && <MiniStat value={pct(rate)} label="des Geplanten" />}
+            {postponed > 0 && (
+              <MiniStat value={pct(stats.postponedLaterDone / postponed)} label="Verschobenes später erledigt" />
+            )}
+            {dailySkipped > 0 && <MiniStat value={dailySkipped.toLocaleString("de-DE")} label="Daily Aufgaben ausgelassen" />}
+          </div>
+          <div className="mt-5 grid gap-6 lg:grid-cols-3">
+            <div>
+              <SubTitle>Gründe fürs Überspringen</SubTitle>
+              {reasons.length ? <BarList rows={reasons} /> : <p className="text-[12.5px] text-ink-3">Noch nichts übersprungen.</p>}
+            </div>
+            <div>
+              <SubTitle>Kategorien</SubTitle>
+              <BarList
+                rows={stats.skippedCategories.slice(0, 6).map((c) => {
+                  const cat = categories.find((x) => x.id === c.categoryId);
+                  return {
+                    key: String(c.categoryId),
+                    label: cat?.name ?? "Ohne Kategorie",
+                    value: both(c),
+                    color: cat ? categoryColor(cat.color) : "var(--text-3)",
+                    sub: `${pct(both(c) / c.total)} davon`,
+                  };
+                })}
+              />
+            </div>
+            <div>
+              <SubTitle>Am häufigsten nicht gemacht</SubTitle>
+              <BarList
+                rows={stats.skippedTitles.map((t) => ({
+                  key: t.title,
+                  label: <span title={detail(t)}>{t.title}</span>,
+                  value: both(t),
+                  color: CHART.skipped,
+                  sub: `von ${t.total}×`,
+                }))}
+              />
+            </div>
+          </div>
+          <p className="mt-4 text-[11.5px] leading-relaxed text-ink-3">
+            Übersprungenes und Verschobenes zählen in der Erfüllungsquote ehrlich als nicht geschafft. Verschiebst du eine Aufgabe von einem schon begonnenen Tag, zählt sie dort als nicht gemacht – erledigst du sie später, zählt sie am neuen Tag als erledigt.
+          </p>
+        </>
+      )}
+    </Card>
+  );
+}
+
+/** Stimmung im Zeitraum – und wie sie mit deinen Tagen zusammenhängt. */
+function Mood({ stats, from }: { stats: Stats; from: string }) {
+  const days = stats.days.filter((d) => d.date >= from && d.date <= stats.today && d.mood);
+  const counts = MOODS.map((m) => days.filter((d) => d.mood === m.value).length);
+  const avg = days.length ? days.reduce((a, d) => a + d.mood!, 0) / days.length : null;
+  const planned = (d: (typeof days)[number]) => d.total + d.missed + d.postponed;
+  const quote = (list: typeof days) => {
+    const closed = list.filter((d) => d.date < stats.today && planned(d) > 0);
+    const p = closed.reduce((a, d) => a + planned(d), 0);
+    return p ? closed.reduce((a, d) => a + d.done, 0) / p : null;
+  };
+  const good = quote(days.filter((d) => d.mood! >= 4));
+  const bad = quote(days.filter((d) => d.mood! <= 2));
+  return (
+    <Card className="p-5" data-testid="mood-card">
+      <SectionTitle icon={<Smile size={15} />} sub="So hast du deine Tage bewertet – nur die Stimmung, deine Notizen werden nie ausgewertet">
+        Stimmung
+      </SectionTitle>
+      {!avg ? (
+        <Empty>Im Zeitraum keine Stimmung festgehalten. Unten bei „Notiz zum Tag“ kannst du jeden Tag mit einem Klick bewerten.</Empty>
+      ) : (
+        <div className="mt-4 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+          <div className="flex flex-wrap content-start gap-x-8 gap-y-3">
+            <MiniStat value={`${moodOf(Math.round(avg))?.emoji} ${num(avg)}`} label={`Ø an ${days.length} ${days.length === 1 ? "Tag" : "Tagen"}`} />
+            {good !== null && bad !== null && (
+              <>
+                <MiniStat value={pct(good)} label="Quote an guten Tagen" />
+                <MiniStat value={pct(bad)} label="Quote an schlechten Tagen" />
+              </>
+            )}
+          </div>
+          <BarList
+            rows={[...MOODS].reverse().map((m) => ({
+              key: String(m.value),
+              label: (
+                <span className="inline-flex items-center gap-2">
+                  <span aria-hidden>{m.emoji}</span>
+                  {m.label}
+                </span>
+              ),
+              value: counts[m.value - 1],
+              color: CHART.done,
+            }))}
+          />
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function MiniStat({ value, label }: { value: ReactNode; label: string }) {
+  return (
+    <div>
+      <div className="text-[22px] font-semibold leading-tight tracking-[-0.02em] text-ink">{value}</div>
+      <div className="text-[12px] text-ink-3">{label}</div>
+    </div>
+  );
+}
+
+function SubTitle({ children }: { children: ReactNode }) {
+  return <div className="mb-2.5 text-[11px] font-medium uppercase tracking-[0.06em] text-ink-3">{children}</div>;
+}
+
+function Card({ children, className = "", ...rest }: { children: ReactNode; className?: string; "data-testid"?: string }) {
+  return (
+    <div className={`rounded-xl border border-line bg-surface shadow-card ${className}`} {...rest}>
+      {children}
+    </div>
+  );
 }
 
 function SectionTitle({ children, sub, icon }: { children: ReactNode; sub?: string; icon?: ReactNode }) {

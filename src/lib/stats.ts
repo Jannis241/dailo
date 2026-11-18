@@ -20,7 +20,8 @@ export function rangeStart(range: Range, today: string, firstUse: string, days: 
   return start < earliest ? earliest : start;
 }
 
-const planned = (d: DayStat) => d.total + d.missed;
+/** Geplant = Aufgaben am Tag + verpasste Dailys + von dort weg verschobene Aufgaben. */
+const planned = (d: DayStat) => d.total + d.missed + d.postponed;
 
 function byDate(days: DayStat[]) {
   return new Map(days.map((d) => [d.date, d]));
@@ -66,7 +67,8 @@ export function streak(days: DayStat[], today: string, ok: (d: DayStat) => boole
 }
 
 export const isActive = (d: DayStat) => d.done > 0;
-export const isPerfect = (d: DayStat) => planned(d) > 0 && d.done === d.total && d.missed === 0;
+/** Perfekt = alles Geplante erledigt. Übersprungenes zählt ehrlich als nicht geschafft. */
+export const isPerfect = (d: DayStat) => planned(d) > 0 && d.done === d.total && d.missed === 0 && d.postponed === 0;
 export const isDailyPerfect = (d: DayStat) => d.dailyTotal + d.missed > 0 && d.missed === 0 && d.dailyDone === d.dailyTotal;
 
 export interface Summary {
@@ -77,6 +79,15 @@ export interface Summary {
   perfectDays: number;
   done: number;
   planned: number;
+  /** bewusst übersprungen im Zeitraum */
+  skipped: number;
+  /** von einem begonnenen Tag weg verschoben */
+  postponed: number;
+  /** Anteil übersprungen + verschoben am Geplanten (abgeschlossene Tage); null, wenn noch keine */
+  skipRate: number | null;
+  /** Ø Stimmung (1–5) im Zeitraum; null ohne Einträge */
+  avgMood: number | null;
+  moodDays: number;
   /** Quote über abgeschlossene Tage (bis gestern); null, wenn noch keine */
   rate: number | null;
   avgPerDay: number;
@@ -95,6 +106,7 @@ export function summarize(stats: Stats, from: string): Summary {
   const calendarDays = Math.max(1, diffDays(from, to) + 1);
   const activeDays = inRange.filter(isActive).length;
   const bestDay = inRange.reduce<DayStat | null>((b, d) => (d.done > (b?.done ?? 0) ? d : b), null);
+  const moods = inRange.map((d) => d.mood).filter((m): m is number => m !== null && m !== undefined);
   return {
     from,
     to,
@@ -103,6 +115,11 @@ export function summarize(stats: Stats, from: string): Summary {
     perfectDays: inRange.filter(isPerfect).length,
     done,
     planned: inRange.reduce((s, d) => s + planned(d), 0),
+    skipped: inRange.reduce((s, d) => s + d.skipped, 0),
+    postponed: inRange.reduce((s, d) => s + d.postponed, 0),
+    skipRate: closedPlanned ? closed.reduce((s, d) => s + d.skipped + d.postponed, 0) / closedPlanned : null,
+    avgMood: moods.length ? moods.reduce((a, b) => a + b, 0) / moods.length : null,
+    moodDays: moods.length,
     rate: closedPlanned ? closedDone / closedPlanned : null,
     avgPerDay: done / calendarDays,
     avgPerActiveDay: activeDays ? inRange.reduce((s, d) => s + d.done, 0) / activeDays : 0,
@@ -117,6 +134,10 @@ export interface Bucket {
   /** ausführliche Bezeichnung für Tooltips */
   title: string;
   done: number;
+  /** übersprungen + verschoben (nicht geschafft, aber entschieden) */
+  skipped: number;
+  postponed: number;
+  /** offen geblieben (inkl. verpasster Dailys); heute: noch offen */
   open: number;
 }
 
@@ -163,12 +184,14 @@ export function buckets(days: DayStat[], from: string, to: string, gran: Granula
       label = monthShort(d);
       title = `${monthShort(d)} ${d.slice(0, 4)}`;
     }
-    const b = out.get(key) ?? { key, label, title, done: 0, open: 0 };
+    const b = out.get(key) ?? { key, label, title, done: 0, skipped: 0, postponed: 0, open: 0 };
     const s = map.get(d);
     if (s) {
       b.done += s.done;
+      b.skipped += s.skipped + s.postponed;
+      b.postponed += s.postponed;
       // Vergangenes Offenes = nicht geschafft; heute = noch offen
-      b.open += s.total - s.done + s.missed;
+      b.open += s.total - s.done - s.skipped + s.missed;
     }
     out.set(key, b);
   }
@@ -181,6 +204,7 @@ export interface WeekdayProfile {
   label: string;
   name: string;
   avgDone: number;
+  avgSkipped: number;
   avgOpen: number;
   avgMinutes: number;
 }
@@ -188,14 +212,15 @@ export interface WeekdayProfile {
 /** Durchschnittliche Belastung je Wochentag (über alle Kalendertage im Zeitraum). */
 export function weekdayProfile(days: DayStat[], from: string, to: string): WeekdayProfile[] {
   const map = byDate(days);
-  const acc = Array.from({ length: 7 }, () => ({ n: 0, done: 0, open: 0, min: 0 }));
+  const acc = Array.from({ length: 7 }, () => ({ n: 0, done: 0, skipped: 0, open: 0, min: 0 }));
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const i = (fromIso(d).getDay() + 6) % 7;
     const s = map.get(d);
     acc[i].n++;
     if (s) {
       acc[i].done += s.done;
-      acc[i].open += s.total - s.done + s.missed;
+      acc[i].skipped += s.skipped + s.postponed;
+      acc[i].open += s.total - s.done - s.skipped + s.missed;
       acc[i].min += s.minutesPlanned;
     }
   }
@@ -206,6 +231,7 @@ export function weekdayProfile(days: DayStat[], from: string, to: string): Weekd
     label: labels[i],
     name: names[i],
     avgDone: a.n ? a.done / a.n : 0,
+    avgSkipped: a.n ? a.skipped / a.n : 0,
     avgOpen: a.n ? a.open / a.n : 0,
     avgMinutes: a.n ? a.min / a.n : 0,
   }));

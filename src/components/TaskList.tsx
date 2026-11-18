@@ -1,13 +1,14 @@
 import { useDndMonitor } from "@dnd-kit/core";
 import { SortableContext, arrayMove, verticalListSortingStrategy, type SortingStrategy } from "@dnd-kit/sortable";
-import { ArrowUpDown, Check, ChevronDown, Repeat, Timer } from "lucide-react";
+import { ArrowRight, ArrowUpDown, Check, ChevronDown, Inbox, Repeat, Timer } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { SORT_OPTIONS, sortTasks } from "../lib/sort";
 import { formatMinutes } from "../lib/stats";
 import { attempt, useStore } from "../lib/store";
-import type { Task, Template } from "../lib/types";
+import { formatRelativeInline } from "../lib/dates";
+import type { Postponed, Task, Template } from "../lib/types";
 import { CategoryLabel } from "./CategoryPicker";
 import { MenuLabel, Popover } from "./Popover";
 import { SortableTaskItem, TaskItem, type TaskContext } from "./TaskItem";
@@ -17,29 +18,25 @@ interface Props {
   context: TaskContext;
   /** Vorschau der Daily Aufgaben für zukünftige Tage (noch nicht erzeugt) */
   previews?: Template[];
+  /** von diesem Tag weg verschobene Aufgaben (zählen hier als nicht geschafft) */
+  postponed?: Postponed[];
   /** Schlüssel, unter dem der Zustand „Erledigt aufgeklappt“ gespeichert wird */
   doneKey?: string;
   empty?: ReactNode;
 }
 
-function readOpen(key: string) {
-  try {
-    return localStorage.getItem(`dailo-done-${key}`) !== "0";
-  } catch {
-    return true;
-  }
-}
+const isOpen = (t: Task) => !t.done && !t.skipped;
 
-/** Sortierbare Aufgabenliste mit einklappbarem Bereich „Erledigt“. */
-export function TaskList({ tasks, context, previews = [], doneKey = "day", empty }: Props) {
-  const open = tasks.filter((t) => !t.done);
+/** Sortierbare Aufgabenliste mit einklappbaren Bereichen „Erledigt“ und „Übersprungen“. */
+export function TaskList({ tasks, context, previews = [], postponed = [], doneKey = "day", empty }: Props) {
+  const open = tasks.filter(isOpen);
   const done = tasks.filter((t) => t.done);
+  const skipped = tasks.filter((t) => t.skipped && !t.done);
   const sortMode = useStore((s) => s.sortMode);
   const categories = useStore((s) => s.categories);
   const manual = sortMode === "manual";
   const [order, setOrder] = useState(open);
-  const [showDone, setShowDone] = useState(() => readOpen(doneKey));
-  useEffect(() => setOrder(tasks.filter((t) => !t.done)), [tasks]);
+  useEffect(() => setOrder(tasks.filter(isOpen)), [tasks]);
   const shown = useMemo(() => sortTasks(order, sortMode, categories), [order, sortMode, categories]);
 
   useDndMonitor({
@@ -51,22 +48,11 @@ export function TaskList({ tasks, context, previews = [], doneKey = "day", empty
       if (from < 0 || to < 0) return;
       const next = arrayMove(order, from, to);
       setOrder(next);
-      attempt(() => api.reorderTasks([...next, ...done].map((t) => t.id)));
+      attempt(() => api.reorderTasks([...next, ...done, ...skipped].map((t) => t.id)));
     },
   });
 
-  const toggleDone = () => {
-    setShowDone((s) => {
-      try {
-        localStorage.setItem(`dailo-done-${doneKey}`, s ? "0" : "1");
-      } catch {
-        /* nur Komfort */
-      }
-      return !s;
-    });
-  };
-
-  if (!tasks.length && !previews.length) return <>{empty}</>;
+  if (!tasks.length && !previews.length && !postponed.length) return <>{empty}</>;
 
   return (
     <div>
@@ -96,37 +82,75 @@ export function TaskList({ tasks, context, previews = [], doneKey = "day", empty
         </div>
       )}
 
-      {done.length > 0 && (
-        <div className="mt-4">
-          <button
-            type="button"
-            onClick={toggleDone}
-            aria-expanded={showDone}
-            className="mb-1.5 flex items-center gap-1.5 rounded-md px-1 py-1 text-[12px] font-medium text-ink-3 hover:text-ink-2"
+      <Collapsible title="Erledigt" items={done} context={context} storageKey={`dailo-done-${doneKey}`} />
+      <Collapsible
+        title="Übersprungen"
+        items={skipped}
+        context={context}
+        storageKey={`dailo-skipped-${doneKey}`}
+        hint="Nicht gemacht – übersprungen oder auf später verschoben. Zählt in der Statistik als nicht geschafft."
+        extra={postponed.map((p) => (
+          <PostponedRow key={`p${p.taskId}`} item={p} />
+        ))}
+      />
+    </div>
+  );
+}
+
+function readOpen(key: string) {
+  try {
+    return localStorage.getItem(key) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+/** Einklappbarer Bereich unter der Liste (Zustand wird pro Bereich gemerkt). */
+function Collapsible({
+  title, items, context, storageKey, hint, extra = [],
+}: { title: string; items: Task[]; context: TaskContext; storageKey: string; hint?: string; extra?: ReactNode[] }) {
+  const [show, setShow] = useState(() => readOpen(storageKey));
+  if (!items.length && !extra.length) return null;
+  const toggle = () =>
+    setShow((s) => {
+      try {
+        localStorage.setItem(storageKey, s ? "0" : "1");
+      } catch {
+        /* nur Komfort */
+      }
+      return !s;
+    });
+  return (
+    <div className="mt-4" data-testid={`section-${title.toLowerCase()}`}>
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={show}
+        title={hint}
+        className="mb-1.5 flex items-center gap-1.5 rounded-md px-1 py-1 text-[12px] font-medium text-ink-3 hover:text-ink-2"
+      >
+        <ChevronDown size={14} className={`transition-transform duration-200 ${show ? "" : "-rotate-90"}`} />
+        {title}
+        <span className="tabular rounded-full bg-surface-3 px-1.5 text-[11px] leading-[18px] text-ink-2">{items.length + extra.length}</span>
+      </button>
+      <AnimatePresence initial={false}>
+        {show && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="overflow-hidden"
           >
-            <ChevronDown size={14} className={`transition-transform duration-200 ${showDone ? "" : "-rotate-90"}`} />
-            Erledigt
-            <span className="tabular rounded-full bg-surface-3 px-1.5 text-[11px] leading-[18px] text-ink-2">{done.length}</span>
-          </button>
-          <AnimatePresence initial={false}>
-            {showDone && (
-              <motion.div
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: "auto", opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                transition={{ duration: 0.2 }}
-                className="overflow-hidden"
-              >
-                <AnimatePresence initial={false}>
-                  {done.map((t) => (
-                    <TaskItem key={t.id} task={t} context={context} />
-                  ))}
-                </AnimatePresence>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-      )}
+            <AnimatePresence initial={false}>
+              {items.map((t) => (
+                <TaskItem key={t.id} task={t} context={context} />
+              ))}
+            </AnimatePresence>
+            {extra}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -189,6 +213,48 @@ function ListToolbar({ open }: { open: Task[] }) {
           Gilt für alle Listen. Aufgaben ohne Angabe stehen am Ende. Ziehen zum Umsortieren geht nur bei „Manuell“.
         </p>
       </Popover>
+    </div>
+  );
+}
+
+/** Eine von diesem Tag weg verschobene Aufgabe – ein Klick führt dorthin, wo sie jetzt steht. */
+function PostponedRow({ item }: { item: Postponed }) {
+  const today = useStore((s) => s.today);
+  const categories = useStore((s) => s.categories);
+  const setView = useStore((s) => s.setView);
+  const selectDate = useStore((s) => s.selectDate);
+  const category = categories.find((c) => c.id === item.categoryId);
+  const where = item.toDate ? `Verschoben auf ${formatRelativeInline(item.toDate, today)}` : "In die allgemeinen Aufgaben verschoben";
+  const go = () => {
+    if (item.currentDate === null) setView("general");
+    else if (item.currentDate === today) setView("today");
+    else {
+      selectDate(item.currentDate);
+      setView("week");
+    }
+  };
+  return (
+    <div className="pb-1.5">
+      <button
+        type="button"
+        onClick={go}
+        data-postponed-title={item.title}
+        title="Zur Aufgabe springen"
+        className="group/pp flex min-h-[46px] w-full items-center gap-3 rounded-xl border border-line bg-surface py-2 pl-3.5 pr-3 text-left shadow-card transition-colors hover:border-line-strong"
+      >
+        <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-3 text-ink-2">
+          {item.toDate ? <ArrowRight size={11} strokeWidth={2.4} /> : <Inbox size={11} strokeWidth={2.2} />}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[14px] text-ink-3">{item.title}</span>
+          <span className="mt-0.5 flex items-center gap-3 truncate text-[12px] text-ink-3">
+            <span className="text-ink-2">{where}</span>
+            {item.done && <span className="text-success">dort erledigt</span>}
+            {category && <CategoryLabel category={category} />}
+          </span>
+        </span>
+        <ArrowRight size={14} className="shrink-0 text-ink-3 opacity-0 transition-opacity group-hover/pp:opacity-100" />
+      </button>
     </div>
   );
 }

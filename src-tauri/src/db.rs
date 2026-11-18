@@ -8,7 +8,7 @@ use crate::error::{AppError, AppResult};
 use rusqlite::Connection;
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i32 = 2;
+pub const SCHEMA_VERSION: i32 = 4;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE categories (
@@ -114,6 +114,38 @@ INSERT OR IGNORE INTO settings (key, value)
     SELECT 'first_use', COALESCE(date(MIN(created_at), 'localtime'), date('now', 'localtime')) FROM categories;
 "#;
 
+/// Version 3: „Übersprungen“ – eine Aufgabe wurde bewusst nicht gemacht und
+/// soll nicht mehr in der Liste stehen. Sie bleibt (für die Statistik) erhalten,
+/// optional mit Grund. Erledigt und übersprungen schließen sich aus.
+const MIGRATION_V3: &str = r#"
+ALTER TABLE tasks ADD COLUMN skipped_at TEXT;
+ALTER TABLE tasks ADD COLUMN skip_reason TEXT
+    CHECK (skip_reason IN ('time', 'obsolete', 'motivation', 'other'));
+"#;
+
+/// Version 4: Verschieben protokollieren (eine Aufgabe, die von einem schon
+/// begonnenen Tag weg verschoben wird, zählt dort als nicht geschafft) und eine
+/// Notiz mit optionaler Stimmung pro Tag.
+const MIGRATION_V4: &str = r#"
+CREATE TABLE postponements (
+    id         INTEGER PRIMARY KEY,
+    task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    from_date  TEXT    NOT NULL,   -- Tag, an dem sie geplant war
+    to_date    TEXT,               -- neuer Tag, NULL = in die allgemeinen Aufgaben
+    created_at TEXT    NOT NULL,
+    UNIQUE (task_id, from_date)
+);
+CREATE INDEX idx_postponements_from ON postponements(from_date);
+
+CREATE TABLE day_notes (
+    date       TEXT PRIMARY KEY,   -- 'YYYY-MM-DD'
+    text       TEXT    NOT NULL DEFAULT '',
+    mood       INTEGER CHECK (mood BETWEEN 1 AND 5),
+    created_at TEXT    NOT NULL,
+    updated_at TEXT    NOT NULL
+);
+"#;
+
 /// Öffnet (oder erstellt) die Datenbankdatei und setzt sichere Pragmas.
 pub fn open(path: &Path) -> AppResult<Connection> {
     let conn = Connection::open(path)?;
@@ -168,7 +200,13 @@ pub fn migrate(conn: &mut Connection) -> AppResult<()> {
     if version < 2 {
         tx.execute_batch(MIGRATION_V2)?;
     }
-    // Künftige Migrationen:  if version < 3 { tx.execute_batch(MIGRATION_V3)?; }
+    if version < 3 {
+        tx.execute_batch(MIGRATION_V3)?;
+    }
+    if version < 4 {
+        tx.execute_batch(MIGRATION_V4)?;
+    }
+    // Künftige Migrationen:  if version < 5 { tx.execute_batch(MIGRATION_V5)?; }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
     Ok(())
