@@ -1,7 +1,7 @@
 import { CalendarRange, CheckCheck, Flame, Repeat, ShieldCheck, SkipForward, Smile, Sparkles, Target, Timer, Trophy } from "lucide-react";
 import { generateInsights } from "../lib/insights";
 import { useMemo, useState } from "react";
-import { BarList, CHART, ColumnChart, Heatmap, Legend, type Column } from "../components/charts";
+import { BarList, CHART, ColumnChart, Heatmap, Legend, MoodCalendar, type Column } from "../components/charts";
 import { formatDuration } from "../components/Effort";
 import { InsightsPanel } from "../components/InsightsPanel";
 import { EmptyState, Page, ViewHeader } from "../components/Layout";
@@ -20,6 +20,8 @@ import type { InsightData, Stats } from "../lib/types";
 import { formatWorked } from "../lib/work";
 import { dailyTimes, type DailyTime } from "../lib/workStats";
 import { LeadAndRecords, WeekCompareCard, WorkSection } from "./StatsWork";
+import { CategoriesCard, InflowCard, OpenAgeCard, RecurringCard, ReviewCard } from "./StatsMore";
+import { moodCalendar } from "../lib/analyses";
 
 function readRange(): Range {
   try {
@@ -52,7 +54,8 @@ export function StatsView() {
   const daysWith = base ? diffDays(base.firstUse, today) + 1 : 0;
   const categories = useStore((s) => s.categories);
   const insightData = useLive(() => api.getInsightData(), [today]);
-  const templates = useLive(() => api.listTemplates(), []);
+  // inkl. gelöschter Vorlagen: ihr Verlauf fließt weiter in die Erkenntnisse ein
+  const templates = useLive(() => api.listTemplateHistory(), []);
   const allInsights = useMemo(
     () => (insightData && templates ? generateInsights(insightData, categories, templates) : null),
     [insightData, templates, categories],
@@ -99,9 +102,7 @@ export function StatsView() {
 }
 
 function StatsBody({ all, stats, from, data }: { all: Stats; stats: Stats; from: string; data: InsightData }) {
-  const categories = useStore((s) => s.categories);
   const today = stats.today;
-  const catName = (id: number | null) => categories.find((c) => c.id === id)?.name ?? "Ohne Kategorie";
   const sum = useMemo(() => summarize(stats, from), [stats, from]);
   const active = streak(all.days, today, isActive);
   const perfect = streak(all.days, today, isPerfect);
@@ -123,6 +124,8 @@ function StatsBody({ all, stats, from, data }: { all: Stats; stats: Stats; from:
 
   return (
     <div className="space-y-5">
+      <ReviewCard all={all} data={data} />
+
       {/* Serien */}
       <div className="grid gap-3 md:grid-cols-[1.25fr_1fr]">
         <Card className="flex items-center gap-5 p-5">
@@ -195,24 +198,7 @@ function StatsBody({ all, stats, from, data }: { all: Stats; stats: Stats; from:
       <Upcoming all={all} />
 
       <div className="grid gap-5 lg:grid-cols-2">
-        <Card className="p-5">
-          <SectionTitle sub="Erledigte Aufgaben im Zeitraum">Kategorien</SectionTitle>
-          <div className="mt-4">
-            {stats.categories.length ? (
-              <BarList
-                rows={stats.categories.slice(0, 8).map((c) => ({
-                  key: String(c.categoryId),
-                  label: catName(c.categoryId),
-                  value: c.done,
-                  color: c.categoryId === null ? "var(--text-3)" : categoryColor(categories.find((x) => x.id === c.categoryId)?.color),
-                  sub: c.minutes ? formatHours(c.minutes) : undefined,
-                }))}
-              />
-            ) : (
-              <Empty>Keine erledigten Aufgaben im Zeitraum.</Empty>
-            )}
-          </div>
-        </Card>
+        <CategoriesCard stats={stats} data={data} from={from} />
         <Card className="p-5">
           <SectionTitle sub="Erledigte Aufgaben nach Schwierigkeit">Schwierigkeit</SectionTitle>
           <div className="mt-4">
@@ -235,11 +221,15 @@ function StatsBody({ all, stats, from, data }: { all: Stats; stats: Stats; from:
         </Card>
       </div>
 
+      <InflowCard stats={stats} data={data} from={from} />
+
       <Skipped stats={stats} rate={sum.skipRate} />
 
-      {all.days.some((d) => d.mood) && <Mood stats={stats} from={from} />}
+      {all.days.some((d) => d.mood) && <Mood stats={stats} all={all} from={from} />}
 
       {stats.templates.length > 0 && <Dailies stats={stats} times={dailyTimes(data, from, today)} />}
+
+      <RecurringCard data={data} />
 
       <LeadAndRecords all={all} data={data} from={from} />
 
@@ -249,9 +239,11 @@ function StatsBody({ all, stats, from, data }: { all: Stats; stats: Stats; from:
         <Tile label="Aktive Daily Aufgaben" value={all.activeTemplates} sub="pro Tag" />
       </div>
 
+      <OpenAgeCard data={data} />
+
       <p className="flex items-start gap-2 pt-2 text-[12px] leading-relaxed text-ink-3">
         <ShieldCheck size={14} className="mt-0.5 shrink-0" />
-        Alle Statistiken werden ausschließlich lokal aus deinen Aufgaben berechnet. Was du löschst, verschwindet auch hier. Wie lange der Verlauf aufbewahrt wird, legst du in den Einstellungen fest.
+        Alle Statistiken werden ausschließlich lokal aus deinen Aufgaben berechnet. Gelöschte Aufgaben verschwinden auch hier, gelöschte Daily Aufgaben behalten ihren Verlauf. Wie lange der Verlauf aufbewahrt wird, legst du in den Einstellungen fest.
       </p>
     </div>
   );
@@ -387,7 +379,9 @@ function Upcoming({ all }: { all: Stats }) {
 
 function Dailies({ stats, times }: { stats: Stats; times: DailyTime[] }) {
   const timeOf = new Map(times.map((t) => [t.templateId, t]));
-  const rows = [...stats.templates].sort((a, b) => Number(b.active) - Number(a.active) || b.currentStreak - a.currentStreak);
+  const rows = [...stats.templates].sort(
+    (a, b) => Number(a.deleted) - Number(b.deleted) || Number(b.active) - Number(a.active) || b.currentStreak - a.currentStreak,
+  );
   return (
     <Card className="p-5">
       <SectionTitle sub="Quote im Zeitraum · Serien insgesamt">Daily Aufgaben</SectionTitle>
@@ -409,7 +403,7 @@ function Dailies({ stats, times }: { stats: Stats; times: DailyTime[] }) {
                         ` (${timeOf.get(t.templateId)!.trend! > 0 ? "länger" : "kürzer"} geworden: ${timeOf.get(t.templateId)!.trend! > 0 ? "+" : "−"}${pct(Math.abs(timeOf.get(t.templateId)!.trend!))})`}
                     </span>
                   )}
-                  {!t.active && " · pausiert"}
+                  {t.deleted ? " · gelöscht" : !t.active && " · pausiert"}
                 </div>
               </div>
               <div className="col-span-2 flex items-center gap-2.5 sm:col-span-1">
@@ -508,7 +502,7 @@ function Skipped({ stats, rate }: { stats: Stats; rate: number | null }) {
 }
 
 /** Stimmung im Zeitraum – und wie sie mit deinen Tagen zusammenhängt. */
-function Mood({ stats, from }: { stats: Stats; from: string }) {
+function Mood({ stats, all, from }: { stats: Stats; all: Stats; from: string }) {
   const days = stats.days.filter((d) => d.date >= from && d.date <= stats.today && d.mood);
   const counts = MOODS.map((m) => days.filter((d) => d.mood === m.value).length);
   const avg = days.length ? days.reduce((a, d) => a + d.mood!, 0) / days.length : null;
@@ -553,6 +547,10 @@ function Mood({ stats, from }: { stats: Stats; from: string }) {
           />
         </div>
       )}
+      <div className="mt-5">
+        <SubTitle>Stimmung im letzten Jahr</SubTitle>
+        <MoodCalendar weeks={moodCalendar(all.days, all.today, all.firstUse)} today={all.today} />
+      </div>
     </Card>
   );
 }

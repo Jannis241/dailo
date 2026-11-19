@@ -6,8 +6,13 @@ export function ToastHost() {
   const toasts = useStore((s) => s.toasts);
   const dismiss = useStore((s) => s.dismissToast);
   const hold = useStore((s) => s.holdToast);
+  // über der Leiste der Mehrfachauswahl
+  const lifted = useStore((s) => s.selectionAnchor !== null);
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-5 z-[70] flex flex-col items-center gap-2 px-4" aria-live="polite">
+    <div
+      className={`pointer-events-none fixed inset-x-0 z-[70] flex flex-col items-center gap-2 px-4 transition-[bottom] duration-200 ${lifted ? "bottom-[68px]" : "bottom-5"}`}
+      aria-live="polite"
+    >
       <AnimatePresence initial={false}>
         {toasts.map((t) => (
           <motion.div

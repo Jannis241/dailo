@@ -81,8 +81,10 @@ function Overdue({ today }: { today: string }) {
   const [open, setOpen] = useState(false);
   if (!overdue?.length) return null;
 
+  // Daily Aufgaben (z. B. über Mitternacht in Arbeit) bleiben an ihrem Tag
+  const movable = overdue.filter((t) => t.kind !== "daily");
   const moveAll = async () => {
-    const ids = overdue.map((t) => ({ ...t }));
+    const ids = movable.map((t) => ({ ...t }));
     await mutate(async () => {
       for (const t of ids) await api.moveTask(t.id, today);
     });
@@ -120,6 +122,7 @@ function Overdue({ today }: { today: string }) {
         >
           Alle überspringen <SkipForward size={12} />
         </button>
+        {movable.length > 0 && (
         <button
           type="button"
           onClick={moveAll}
@@ -127,6 +130,7 @@ function Overdue({ today }: { today: string }) {
         >
           Alle auf heute <ArrowRight size={12} />
         </button>
+        )}
       </div>
       <AnimatePresence initial={false}>
         {open && (
@@ -140,7 +144,7 @@ function Overdue({ today }: { today: string }) {
             <div className="px-2 pb-1">
               <AnimatePresence initial={false}>
                 {overdue.map((t) => (
-                  <TaskItem key={t.id} task={t} context="overdue" />
+                  <TaskItem key={t.id} task={t} context="overdue" group={overdue} />
                 ))}
               </AnimatePresence>
             </div>

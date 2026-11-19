@@ -5,9 +5,9 @@
  */
 import { addDays, localToday } from "./dates";
 import { SORT_OPTIONS, sortTasks } from "./sort";
-import type { Category, DayStat, SkipGroup, SkipReason, SortMode, Stats, Subtask, Task, Template, TemplateSubtask } from "./types";
+import type { Category, DayStat, SkipGroup, SkipReason, SortMode, Stats, Subtask, Task, TaskPreset, Template, TemplateSubtask } from "./types";
 
-interface Row extends Omit<Task, "subtasks" | "plannedDates" | "skipped" | "skipReason" | "inProgress" | "runningSince" | "workedSec"> {
+interface Row extends Omit<Task, "subtasks" | "plannedDates" | "skipped" | "skipReason" | "inProgress" | "runningSince" | "workedSec" | "templateDeleted"> {
   deleted: boolean;
   doneAt?: string | null;
   createdAt?: string;
@@ -15,6 +15,8 @@ interface Row extends Omit<Task, "subtasks" | "plannedDates" | "skipped" | "skip
   skipReason?: SkipReason | null;
   skippedAt?: string | null;
   inProgressAt?: string | null;
+  /** verpasste Daily mit gemessener Zeit – ausgeblendet */
+  missedAt?: string | null;
 }
 interface WorkRow {
   id: number;
@@ -48,7 +50,7 @@ interface Db {
   categories: Category[];
   tasks: Row[];
   subtasks: Subtask[];
-  templates: Omit<Template, "subtasks">[];
+  templates: (Omit<Template, "subtasks" | "deleted"> & { deleted?: boolean })[];
   templateSubtasks: TemplateSubtask[];
   generations: string[];
   settings: Record<string, string>;
@@ -137,12 +139,13 @@ function stopWork(r: Row) {
 }
 
 function view(r: Row): Task {
-  const { deleted: _d, doneAt: _a, createdAt: _c, skippedAt: _s, inProgressAt: _p, ...rest } = r;
+  const { deleted: _d, doneAt: _a, createdAt: _c, skippedAt: _s, inProgressAt: _p, missedAt: _m, ...rest } = r;
   return {
     ...rest,
     skipped: !!r.skipped,
     skipReason: r.skipReason ?? null,
     inProgress: !!r.inProgressAt,
+    templateDeleted: r.templateId !== null && !!db.templates.find((t) => t.id === r.templateId)?.deleted,
     runningSince: runningOf(r.id)?.start ?? null,
     workedSec: db.work.filter((w) => w.taskId === r.id && (w.end !== null || w.manualSec !== null)).reduce((s, w) => s + secs(w), 0),
     subtasks: db.subtasks.filter((s) => s.taskId === r.id).sort((a, b) => a.position - b.position || a.id - b.id),
@@ -153,15 +156,17 @@ function view(r: Row): Task {
   };
 }
 
+const visible = (r: Row) => !r.deleted && !r.missedAt;
+
 function sorted(rows: Row[]): Task[] {
   return rows
-    .filter((r) => !r.deleted)
+    .filter(visible)
     .sort((a, b) => (a.date ?? "").localeCompare(b.date ?? "") || a.position - b.position || a.id - b.id)
     .map(view);
 }
 
 function row(id: number): Row {
-  return db.tasks.find((t) => t.id === id && !t.deleted) ?? fail("Die Aufgabe wurde nicht gefunden.");
+  return db.tasks.find((t) => t.id === id && visible(t)) ?? fail("Die Aufgabe wurde nicht gefunden.");
 }
 
 function nextPos(date: string | null) {
@@ -183,7 +188,7 @@ function insertPos(date: string | null) {
 function generate(date: string, only?: number) {
   db.missed ??= [];
   const tpls = db.templates
-    .filter((t) => t.active && (only === undefined || t.id === only) && !db.generations.includes(`${t.id}|${date}`))
+    .filter((t) => t.active && !t.deleted && (only === undefined || t.id === only) && !db.generations.includes(`${t.id}|${date}`))
     .sort((a, b) => a.position - b.position || a.id - b.id);
   if (!tpls.length) return;
   const first = nextPos(date); // Dailys standardmäßig unten
@@ -203,22 +208,30 @@ function generate(date: string, only?: number) {
   });
 }
 
-function ensureDay(d: string) {
+/** wie retire_past_dailies in Rust */
+function retirePastDailies(d: string) {
   db.missed ??= [];
-  db.tasks
-    .filter((t) => t.kind === "daily" && !t.done && !t.skipped && !t.deleted && t.date! < d)
-    .forEach((t) => db.missed.push({ date: t.date!, templateId: t.templateId, title: t.title }));
-  const removed = db.tasks.filter((t) => t.kind === "daily" && !t.done && !t.skipped && t.date! < d).map((t) => t.id);
+  const past = db.tasks.filter((t) => t.kind === "daily" && !t.done && !t.skipped && t.date! < d && !t.missedAt && !t.inProgressAt);
+  past.filter((t) => !t.deleted).forEach((t) => db.missed.push({ date: t.date!, templateId: t.templateId, title: t.title }));
+  // mit gemessener Zeit nur ausblenden, sonst löschen
+  past.filter((t) => !t.deleted && db.work.some((w) => w.taskId === t.id)).forEach((t) => (t.missedAt = new Date().toISOString()));
+  const removed = past.filter((t) => !t.missedAt).map((t) => t.id);
   db.tasks = db.tasks.filter((t) => !removed.includes(t.id));
   db.subtasks = db.subtasks.filter((s) => !removed.includes(s.taskId));
+}
+
+function ensureDay(d: string) {
+  retirePastDailies(d);
   generate(d);
 }
 
-function templates(): Template[] {
+function templates(includeDeleted = false): Template[] {
   return [...db.templates]
+    .filter((t) => includeDeleted || !t.deleted)
     .sort((a, b) => a.position - b.position || a.id - b.id)
     .map((t) => ({
       ...t,
+      deleted: !!t.deleted,
       subtasks: db.templateSubtasks.filter((s) => s.templateId === t.id).sort((a, b) => a.position - b.position),
     }));
 }
@@ -244,13 +257,13 @@ const handlers: Record<string, (a: Args) => unknown> = {
   list_day: ({ date }) => sorted(db.tasks.filter((t) => t.date === date)),
   list_general: () => sorted(db.tasks.filter((t) => t.date === null)),
   list_overdue: ({ today: d }) =>
-    sorted(db.tasks.filter((t) => t.kind === "manual" && !t.done && !t.skipped && t.date && t.date < d)),
+    sorted(db.tasks.filter((t) => (t.kind === "manual" || t.inProgressAt) && !t.done && !t.skipped && t.date && t.date < d)),
   day_summaries: ({ from, to }) => {
     const m = new Map<string, { date: string; total: number; done: number; skipped: number; hasNote: boolean }>();
     const blank = (date: string) => ({ date, total: 0, done: 0, skipped: 0, hasNote: !!db.notes[date] });
     Object.keys(db.notes).filter((d) => d >= from && d <= to).forEach((d) => m.set(d, blank(d)));
     db.tasks
-      .filter((t) => !t.deleted && t.date && t.date >= from && t.date <= to)
+      .filter((t) => visible(t) && t.date && t.date >= from && t.date <= to)
       .forEach((t) => {
         const s = m.get(t.date!) ?? blank(t.date!);
         s.total++;
@@ -260,6 +273,10 @@ const handlers: Record<string, (a: Args) => unknown> = {
       });
     return [...m.values()].sort((a, b) => a.date.localeCompare(b.date));
   },
+  open_counts: ({ today: d }) => ({
+    today: db.tasks.filter((t) => visible(t) && t.date === d && !t.done && !t.skipped).length,
+    general: db.tasks.filter((t) => visible(t) && t.date === null && !t.done).length,
+  }),
   list_postponed: ({ date }) =>
     db.postponements
       .filter((p) => p.from === date)
@@ -279,14 +296,36 @@ const handlers: Record<string, (a: Args) => unknown> = {
     if (mood !== null && (mood < 1 || mood > 5)) fail("Ungültige Stimmung.");
     setNote(date, { mood });
   },
-  create_task: ({ title: t, date, categoryId }) => {
+  create_task: ({ title: t, date, categoryId, difficulty, durationMin }) => {
+    const clean = title(t);
+    if (difficulty != null && !(difficulty >= 1 && difficulty <= 10)) fail("Die Schwierigkeit muss zwischen 1 und 10 liegen.");
+    if (durationMin != null && !(durationMin >= 1 && durationMin <= 1440)) fail("Die Dauer muss zwischen 1 Minute und 24 Stunden liegen.");
+    if (categoryId != null && !db.categories.some((c) => c.id === categoryId)) fail("Diese Kategorie existiert nicht mehr.");
     const r: Row = {
-      id: nextId(), title: title(t), notes: "", categoryId: categoryId ?? null, date: date ?? null, done: false,
+      id: nextId(), title: clean, notes: "", categoryId: categoryId ?? null, date: date ?? null, done: false,
       position: insertPos(date ?? null), kind: "manual", templateId: null, sourceTaskId: null, deleted: false,
-      difficulty: null, durationMin: null,
+      difficulty: difficulty ?? null, durationMin: durationMin ?? null, createdAt: today(),
     };
     db.tasks.push(r);
     return view(r);
+  },
+  // wie task_presets in Rust: je Titel die jüngste Aufgabe mit Werten (IDs steigen mit dem Anlegen)
+  task_presets: () => {
+    const groups = new Map<string, { preset: TaskPreset | null; uses: number }>();
+    for (const r of db.tasks.filter(visible).sort((a, b) => b.id - a.id)) {
+      const key = r.title.trim().toLowerCase();
+      if (!key) continue;
+      const g = groups.get(key) ?? { preset: null, uses: 0 };
+      g.uses++;
+      if (!g.preset && (r.categoryId !== null || r.difficulty !== null || r.durationMin !== null)) {
+        g.preset = {
+          title: r.title.trim(), categoryId: r.categoryId, difficulty: r.difficulty, durationMin: r.durationMin,
+          date: r.date ?? r.createdAt?.slice(0, 10) ?? today(), uses: 0,
+        };
+      }
+      groups.set(key, g);
+    }
+    return [...groups.values()].filter((g) => g.preset).map((g) => ({ ...g.preset!, uses: g.uses })).slice(0, 1000);
   },
   set_task_difficulty: ({ id, difficulty }) => void (row(id).difficulty = difficulty),
   set_task_duration: ({ id, durationMin }) => void (row(id).durationMin = durationMin),
@@ -304,7 +343,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
   },
   complete_today: ({ id }) => {
     const r = row(id);
-    if (r.date !== null && r.date !== today()) handlers.move_task({ id, date: today() });
+    if (r.kind !== "daily" && r.date !== null && r.date !== today()) handlers.move_task({ id, date: today() });
     handlers.set_task_done({ id, done: true });
     return view(r);
   },
@@ -313,10 +352,11 @@ const handlers: Record<string, (a: Args) => unknown> = {
     if (r.done) fail("Die Aufgabe ist schon erledigt.");
     if (r.skipped) fail("Die Aufgabe ist übersprungen – öffne sie zuerst wieder.");
     if (r.date && r.date > today()) fail("Hole die Aufgabe zuerst auf heute, um daran zu arbeiten.");
-    if (r.date && r.date < today()) handlers.move_task({ id, date: today() });
+    if (r.kind !== "daily" && r.date && r.date < today()) handlers.move_task({ id, date: today() });
     db.tasks.filter((t) => t.id !== id && (t.inProgressAt || runningOf(t.id))).forEach(stopWork);
     r.inProgressAt ??= new Date().toISOString();
     if (!runningOf(id)) db.work.push({ id: nextId(), taskId: id, start: new Date().toISOString(), end: null, manualSec: null });
+    retirePastDailies(today());
     return view(r);
   },
   pause_work: ({ id }) => {
@@ -325,7 +365,10 @@ const handlers: Record<string, (a: Args) => unknown> = {
     if (w) w.end = new Date().toISOString();
     return view(r);
   },
-  stop_work: ({ id }) => void stopWork(row(id)),
+  stop_work: ({ id }) => {
+    stopWork(row(id));
+    retirePastDailies(today());
+  },
   active_work: () => {
     const r = db.tasks.find((t) => !t.deleted && t.inProgressAt);
     return r ? view(r) : null;
@@ -450,6 +493,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
   reorder_subtasks: ({ ids }) => (ids as number[]).forEach((id, i) => { const s = db.subtasks.find((x) => x.id === id); if (s) s.position = i; }),
 
   list_templates: () => templates(),
+  list_template_history: () => templates(true),
   create_template: ({ title: t, categoryId }) => {
     const id = nextId();
     db.templates.push({
@@ -463,16 +507,17 @@ const handlers: Record<string, (a: Args) => unknown> = {
   update_template_notes: ({ id, notes }) => void (db.templates.find((x) => x.id === id)!.notes = notes),
   set_template_category: ({ id, categoryId }) => void (db.templates.find((x) => x.id === id)!.categoryId = categoryId),
   set_template_active: ({ id, active }) => {
-    db.templates.find((x) => x.id === id)!.active = active;
+    (db.templates.find((x) => x.id === id && !x.deleted) ?? fail("Die Daily Aufgabe wurde nicht gefunden.")).active = active;
     if (active) generate(today(), id);
   },
   set_template_difficulty: ({ id, difficulty }) => void (db.templates.find((x) => x.id === id)!.difficulty = difficulty),
   set_template_duration: ({ id, durationMin }) => void (db.templates.find((x) => x.id === id)!.durationMin = durationMin),
+  // nur als gelöscht markieren – der Verlauf bleibt für die Statistik
   delete_template: ({ id }) => {
-    db.templates = db.templates.filter((x) => x.id !== id);
-    db.templateSubtasks = db.templateSubtasks.filter((s) => s.templateId !== id);
-    db.generations = db.generations.filter((g) => !g.startsWith(`${id}|`));
-    db.tasks.forEach((t) => { if (t.templateId === id) t.templateId = null; });
+    const tpl = db.templates.find((x) => x.id === id && !x.deleted) ?? fail("Die Daily Aufgabe wurde nicht gefunden.");
+    Object.assign(tpl, { deleted: true, active: false });
+    const used = db.tasks.some((t) => t.templateId === id) || (db.missed ?? []).some((m) => m.templateId === id);
+    if (!used) db.templates = db.templates.filter((x) => x.id !== id);
   },
   reorder_templates: ({ ids }) => (ids as number[]).forEach((id, i) => { const t = db.templates.find((x) => x.id === id); if (t) t.position = i; }),
   add_template_subtask: ({ templateId, title: t }) => {
@@ -506,6 +551,13 @@ const handlers: Record<string, (a: Args) => unknown> = {
   reorder_categories: ({ ids }) => (ids as number[]).forEach((id, i) => { const c = db.categories.find((x) => x.id === id); if (c) c.position = i; }),
   set_setting: ({ key, value }) => void (db.settings[key] = value),
   get_stats: ({ from }) => mockStats(from ?? "0000-01-01"),
+  done_minutes: ({ from, to }) => {
+    const m = new Map<string, number>();
+    db.tasks
+      .filter((r) => !r.deleted && r.done && r.durationMin !== null && r.date && r.date >= from && r.date <= to)
+      .forEach((r) => m.set(r.date!, (m.get(r.date!) ?? 0) + r.durationMin!));
+    return [...m].sort(([a], [b]) => a.localeCompare(b)).map(([date, minutes]) => ({ date, minutes }));
+  },
   get_insight_data: () => {
     const local = (iso: string) => {
       const d = new Date(iso);
@@ -523,6 +575,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
           created: r.createdAt ?? r.date ?? today(), difficulty: r.difficulty, duration: r.durationMin,
           categoryId: r.categoryId, templateId: r.templateId, title: r.title,
           subtasks: subs.length, subtasksDone: subs.filter((x) => x.done).length, notes: r.notes.trim() !== "",
+          missed: !!r.missedAt,
         };
       }),
       missed: (db.missed ?? []).map((m) => ({ date: m.date, templateId: m.templateId })),
@@ -606,7 +659,7 @@ function mockStats(from: string): Stats {
   const blank = (date: string): DayStat => ({
     date, total: 0, done: 0, skipped: 0, postponed: 0, mood: null, dailyTotal: 0, dailyDone: 0, dailySkipped: 0, missed: 0, minutesPlanned: 0, minutesDone: 0,
   });
-  const live = db.tasks.filter((r) => !r.deleted);
+  const live = db.tasks.filter(visible);
   for (const r of live) {
     if (!r.date || r.date > horizon) continue;
     const d = days.get(r.date) ?? blank(r.date);
@@ -671,13 +724,13 @@ function mockStats(from: string): Stats {
     const set = new Set(live.filter((r) => r.templateId === tpl.id && r.done).map((r) => r.date!));
     const [currentStreak, bestStreak] = streak(set);
     return {
-      templateId: tpl.id, title: tpl.title, active: tpl.active,
+      templateId: tpl.id, title: tpl.title, active: tpl.active, deleted: !!tpl.deleted,
       done: [...set].filter((d) => d >= from && d <= t).length,
       missed: (db.missed ?? []).filter((m) => m.templateId === tpl.id && m.date >= from && m.date <= t).length,
       skipped: live.filter((r) => r.templateId === tpl.id && r.skipped && r.date! >= from && r.date! <= t).length,
       currentStreak, bestStreak,
     };
-  });
+  }).filter((x) => !x.deleted || x.done + x.missed + x.skipped > 0);
   const dayInRange = live.filter((r) => r.date && r.date >= from && r.date <= t);
   const skippedInRange = dayInRange.filter((r) => r.skipped);
   const reasons = ["time", "obsolete", "motivation", "other"];
@@ -719,7 +772,7 @@ function mockStats(from: string): Stats {
     subtasksDone: db.subtasks.filter((x) => x.done).length,
     generalOpen: live.filter((r) => !r.date && !r.done).length,
     overdueOpen: live.filter((r) => r.kind === "manual" && !r.done && !r.skipped && r.date && r.date < t).length,
-    activeTemplates: db.templates.filter((x) => x.active).length,
+    activeTemplates: db.templates.filter((x) => x.active && !x.deleted).length,
   };
 }
 

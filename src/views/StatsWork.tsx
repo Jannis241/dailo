@@ -18,9 +18,9 @@ const WEEKDAY_NAMES = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag"
 /** Stunden mit einer Nachkommastelle für Achsen und Tooltips */
 /** Minuten-Werte für Achsen: ab 1 h in Stunden */
 const minFmt = (min: number) => (min >= 60 ? `${(min / 60).toLocaleString("de-DE", { maximumFractionDigits: 1 })} h` : `${Math.round(min)} min`);
-const hoursFmt = (sec: number) => (sec >= 3600 ? `${(sec / 3600).toLocaleString("de-DE", { maximumFractionDigits: 1 })} h` : `${Math.round(sec / 60)} min`);
+export const hoursFmt = (sec: number) => (sec >= 3600 ? `${(sec / 3600).toLocaleString("de-DE", { maximumFractionDigits: 1 })} h` : `${Math.round(sec / 60)} min`);
 
-function useCatName() {
+export function useCatName() {
   const categories = useStore((s) => s.categories);
   return {
     name: (id: number | null) => categories.find((c) => c.id === id)?.name ?? "Ohne Kategorie",
@@ -32,7 +32,7 @@ function useCatName() {
 // Wochenvergleich
 // ---------------------------------------------------------------------------
 
-function Delta({
+export function Delta({
   now, before, better = "up", format, diffFormat = format,
 }: { now: number; before: number; better?: "up" | "down"; format: (v: number) => string; diffFormat?: (v: number) => string }) {
   const diff = now - before;

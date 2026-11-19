@@ -51,6 +51,24 @@ pub struct Task {
     pub running_since: Option<String>,
     /// gearbeitete Sekunden ohne die laufende Sitzung
     pub worked_sec: i64,
+    /// Daily Aufgabe, deren Vorlage gelöscht wurde
+    pub template_deleted: bool,
+}
+
+/// Werte einer früheren Aufgabe, die beim Anlegen einer gleichnamigen
+/// Aufgabe übernommen werden können.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskPreset {
+    /// Titel der Quell-Aufgabe (ohne Leerzeichen am Rand)
+    pub title: String,
+    pub category_id: Option<i64>,
+    pub difficulty: Option<i64>,
+    pub duration_min: Option<i64>,
+    /// Tag der Quell-Aufgabe (bei allgemeinen Aufgaben: Tag des Anlegens)
+    pub date: Option<String>,
+    /// wie oft es Aufgaben mit diesem Titel gibt
+    pub uses: i64,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -74,6 +92,8 @@ pub struct Template {
     pub subtasks: Vec<TemplateSubtask>,
     pub difficulty: Option<i64>,
     pub duration_min: Option<i64>,
+    /// gelöscht – nur noch für Statistik und Erkenntnisse vorhanden
+    pub deleted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -169,6 +189,8 @@ pub struct TemplateStat {
     pub template_id: i64,
     pub title: String,
     pub active: bool,
+    /// gelöscht (Verlauf bleibt in der Statistik)
+    pub deleted: bool,
     pub done: i64,
     pub missed: i64,
     /// bewusst ausgelassen (im Gegensatz zu verpasst/vergessen)
@@ -245,6 +267,24 @@ pub struct FactTask {
     pub subtasks: i64,
     pub subtasks_done: i64,
     pub notes: bool,
+    /// verpasste Daily mit gemessener Zeit (ausgeblendet, zählt als verpasst)
+    pub missed: bool,
+}
+
+/// Zähler der Seitenleiste.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenCounts {
+    pub today: i64,
+    pub general: i64,
+}
+
+/// Minuten an einem Tag.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DayMinutes {
+    pub date: String,
+    pub minutes: i64,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

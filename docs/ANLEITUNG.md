@@ -36,7 +36,8 @@ Voraussetzung: macOS 11 (Big Sur) oder neuer – Apple-Chip (M1 und neuer) und I
 
 ### Aufgaben
 
-- **Anlegen:** Titel ins Feld oben tippen → **Enter**. Das Etikett-Symbol rechts im Feld wählt eine Kategorie für neue Aufgaben.
+- **Anlegen:** Titel ins Feld oben tippen → **Enter**. Das Etikett-Symbol rechts im Feld wählt eine Kategorie für neue Aufgaben – sie bleibt in allen Ansichten gewählt, bis du sie änderst oder Dailo schließt.
+- **Wie früher übernehmen:** Gab es eine Aufgabe mit diesem Namen schon (Groß-/Kleinschreibung egal), schlägt Dailo sie beim Tippen unter dem Feld vor – mit Kategorie, Dauer und Schwierigkeit vom letzten Mal. **↑/↓** und **Enter** (oder ein Klick) legt die Aufgabe mit diesen Werten an, **Esc** schließt die Vorschläge, **Enter** ohne Auswahl legt sie wie gewohnt ohne Werte an. Funktioniert in *Heute*, der *Wochenübersicht* und bei *Allgemein*. Hatte die frühere Aufgabe keine Kategorie, gilt die im Feld gewählte.
 - **Abhaken:** Kreis links anklicken. Erledigte Aufgaben wandern in den einklappbaren Bereich **Erledigt**.
   - Hakst du eine Aufgabe in **„Offen von früheren Tagen“** ab, zählt sie **heute** als erledigt: Sie kommt auf heute, ihr ursprünglicher Tag zählt sie als verschoben (also ehrlich als dort nicht geschafft).
   - Hakst du eine Aufgabe an einem **zukünftigen Tag** ab (vorgearbeitet), kommt sie ebenfalls auf heute und zählt heute. Umplanen in der Zukunft zählt nicht als Verschiebung.
@@ -48,6 +49,8 @@ Voraussetzung: macOS 11 (Big Sur) oder neuer – Apple-Chip (M1 und neuer) und I
 - **Reihenfolge:** Aufgabe mit der Maus nach oben/unten ziehen.
 - **Menü `…`** (erscheint beim Darüberfahren): Starten/Pausieren, Verschieben, Überspringen, Löschen. Die Kategorie wählst du in der aufgeklappten Aufgabe.
 - **Löschen:** über das Menü. Unten erscheint **Rückgängig** – damit lässt sich jede gelöschte Aufgabe zurückholen.
+- **Mehrere auf einmal:** **⌘-Klick** auf Aufgaben wählt sie einzeln aus, **⇧-Klick** alles zwischen der zuletzt angeklickten und dieser (innerhalb einer Liste). Unten erscheint eine Leiste mit *Abhaken*, *Verschieben* (bei allgemeinen Aufgaben *Einplanen*), *Überspringen* und *Löschen* – jeweils mit **Rückgängig**. **Esc**, ✕ oder ein Klick daneben hebt die Auswahl auf. Daily Aufgaben bleiben beim Verschieben an ihrem Tag.
+- **Mehr als sonst?** Ist für heute deutlich mehr Zeit geplant, als du an diesem Wochentag typischerweise erledigst (laut deinen Schätzungen der letzten Wochen), steht über der Liste dezent *mehr als sonst (meist ≈ 3 h)*.
 
 ### In Arbeit & Zeitmessung
 
@@ -58,6 +61,7 @@ Markiere, woran du gerade arbeitest – das trennt das Jetzt vom Rest und misst 
 - **Pause** (⏸ oder `…` → *Pausieren*) hält die Zeit an, die Aufgabe bleibt oben. **Weiter** setzt fort. `…` → *Nicht mehr in Arbeit* legt sie zurück in die Liste.
 - **Abhaken** hält die Zeit automatisch an. Auch Überspringen, Löschen oder Verschieben auf einen anderen Tag beenden „In Arbeit“.
 - **Welche Aufgaben?** Aufgaben von heute (auch Daily Aufgaben) und allgemeine Aufgaben. Eine Aufgabe aus „Offen von früheren Tagen“ kommt beim Starten auf heute (der alte Tag zählt sie als verschoben). Bei einer Aufgabe eines zukünftigen Tages fragt Dailo, ob sie auf heute soll.
+- **Daily über Mitternacht:** Arbeitest du an einer Daily Aufgabe über Mitternacht hinaus, bleibt sie in Arbeit und steht bei „Offen von früheren Tagen“. Hakst du sie ab, zählt sie für ihren eigenen Tag. Beendest du sie, ohne abzuhaken, gilt sie als verpasst – die gemessene Zeit bleibt in der Statistik.
 - **Vergessen anzuhalten?** Die Zeit läuft auch weiter, wenn Dailo geschlossen ist. Läuft sie länger als 3 Stunden oder über Mitternacht, fragt Dailo nach: *Stimmt so, weiterlaufen* oder das tatsächliche Ende eintragen (*Ende übernehmen*, danach ist die Aufgabe pausiert).
 - **Nachtragen & korrigieren:** In der aufgeklappten Aufgabe steht unter *Gearbeitete Zeit* die bisherige Zeit (mit Vergleich zur Schätzung). *Nachtragen* bzw. *Korrigieren* nimmt Minuten („90“) oder Stunden:Minuten („1:30“) an. Gemessene Sitzungen bleiben dabei erhalten; gespeichert wird nur die Differenz.
 - In der Statistik zählt Arbeitszeit an dem Tag und zu der Uhrzeit, an dem du tatsächlich gearbeitet hast. Der Vergleich *Schätzung vs. Realität* nutzt die gesamte Zeit einer Aufgabe.
@@ -103,7 +107,8 @@ Was du dir für einen Tag vorgenommen hast und dann auf später schiebst, hast d
 
 - Unter **Daily Aufgaben** legst du Routinen an (z. B. „Supplemente nehmen“). Jede wird ab sofort **jeden Tag automatisch als eigene Aufgabe** erstellt – gekennzeichnet mit ↻ *Daily*.
 - Abhaken gilt nur für diesen einen Tag.
-- **Verpasste Daily Aufgaben** (am Tag nicht erledigt) werden beim Tageswechsel entfernt und nie nachgeholt. Erledigte bleiben in der Historie.
+- **Verpasste Daily Aufgaben** (am Tag nicht erledigt) werden beim Tageswechsel entfernt und nie nachgeholt. Erledigte bleiben in der Historie. Hattest du an einer verpassten Daily schon Zeit gemessen, bleibt diese Zeit in der Statistik erhalten.
+- **Löschen:** Eine gelöschte Daily Aufgabe wird nicht mehr erstellt, ihr Verlauf (Quote, Serien) bleibt aber in der Statistik – dort mit „gelöscht“ markiert.
 - Schalter = pausieren/aktivieren. Änderungen an einer Vorlage gelten ab morgen; die heutige Aufgabe bleibt, wie sie ist.
 - In zukünftigen Tagen der Wochenübersicht siehst du die Daily Aufgaben als gestrichelte Vorschau.
 
@@ -119,7 +124,8 @@ Normale Aufgaben bleiben an ihrem Tag. In **Heute** erscheint oben dezent „Off
 | ⌘1 – ⌘6 | Bereich wechseln |
 | ← / → | Vorheriger / nächster Tag (Wochenübersicht) |
 | Enter | Aufgabe anlegen · Aufgabe auf-/zuklappen |
-| Esc | Eingabe oder Menü schließen |
+| Esc | Eingabe, Vorschläge oder Menü schließen · Auswahl aufheben |
+| ⌘-Klick / ⇧-Klick | Aufgaben auswählen (einzeln / Bereich) |
 
 ### Statistik
 
@@ -135,9 +141,15 @@ Oben wählst du den Zeitraum (7 Tage bis Gesamt). Serien gelten immer über die 
 - **Schätzung vs. Realität:** für erledigte Aufgaben mit geschätzter Dauer und gemessener Zeit – wie lange du typischerweise im Verhältnis zur Schätzung brauchst (Median, z. B. „1,3×“), wie oft du gut schätzt (±25 %), aufgeteilt nach Schwierigkeit und Kategorie, und welche Aufgaben am stärksten unterschätzt wurden. Darunter **Planung vs. Arbeit:** geplante gegenüber tatsächlich gearbeiteter Zeit an Tagen, an denen du Zeit gemessen hast.
 - **Liegezeit:** wie lange Aufgaben vom Anlegen bis zum Erledigen brauchen (typisch, Anteil am selben Tag, allgemeine Aufgaben) und welche offenen am längsten warten.
 - **Persönliche Rekorde:** meiste Aufgaben an einem Tag und in einer Woche, meiste Arbeitszeit an einem Tag, längste Fokus-Sitzung.
+- **Rückblick:** die letzte abgeschlossene Woche (Mo–So) oder der letzte Monat im Vergleich zum Abschnitt davor – erledigt, Quote, Arbeitszeit, perfekte Tage, bester Tag, häufigste Kategorie, Stimmung.
+- **Wiederkehrende Aufgaben:** Aufgaben (ohne Dailys), die du immer wieder erledigst – wie oft, in welchem Rhythmus (z. B. „etwa alle 3 Tage“), wann zuletzt, ob sie schon eingeplant ist oder *wieder dran* wäre, dazu geschätzte gegenüber gemessener Dauer.
+- **Zufluss & Erledigt:** neu angelegte gegenüber erledigten Aufgaben im Verlauf, ob deine Liste wächst oder schrumpft, und wie sich die offenen allgemeinen Aufgaben entwickeln.
+- **Kategorien:** als Summe oder (Umschalter *Verlauf*) gestapelt über die Zeit – so siehst du, wie sich deine Schwerpunkte verschieben.
+- **Stimmung im letzten Jahr:** ein Kalender mit einem Feld pro Tag (warm = schlecht, grau = okay, blau = gut).
+- **Wie lange Offenes schon wartet:** offene allgemeine und liegen gebliebene Aufgaben nach Alter (bis 1 Woche, 1–4 Wochen, 1–3 Monate, über 3 Monate).
 - Dazu: Verlauf, Aktivitätskalender der letzten 12 Monate, Belastung je Wochentag, Tageszeit beim Abhaken, Kategorien, Schwierigkeit, Quote, Serie und Ø Zeit (mit Trend) je Daily Aufgabe und ein Ausblick auf die nächsten 14 Tage. Über jede Säule fahren zeigt die genauen Werte.
 
-**Erkenntnisse:** Ganz oben steht der *Fakt des Tages* – jeden Tag ein anderer, bevorzugt einer, den du länger nicht gesehen hast. *Neuer Fakt* zeigt sofort den nächsten, *Alle Erkenntnisse anzeigen* listet alles, was Dailo erkennt, nach Themen (Rhythmus, Planung, Routinen, Entwicklung, Aufwand, Kategorien, Rekorde, Gewohnheiten, Übersprungen & verschoben, Stimmung, Zeit & Fokus); neu erkannte sind markiert. Beispiele: „Lange Aufgaben überspringst du dreimal so oft“, „Meistens fehlt die Zeit“, „Am häufigsten aufgeschoben: Bericht schreiben“, „Aufgeschoben ist nicht aufgehoben“ (wie viel Verschobenes du später erledigst), „Freitags schiebst du am meisten auf“, „Gute Tage, starke Tage“, „Mit Sport geht's dir besser“, „Volle Tage drücken die Stimmung“, „Du brauchst 1,3× so lange wie geschätzt“, „Schweres unterschätzt du“, „Deine Kernzeit: 9–12 Uhr“, „Unterbrechen kostet Zeit“ oder „Du nimmst dir oft zu viel vor“. Grundlage sind rund 90 feste Rechenregeln (`src/lib/insights.ts`), die nur dann etwas sagen, wenn genug Daten vorliegen und der Effekt deutlich ist. Keine KI, kein Internet – alles wird beim Öffnen der Statistik lokal berechnet. Gespeichert werden dafür keine zusätzlichen Daten, nur welche Kennungen (z. B. `rhythmus.chronotyp`) schon angezeigt wurden.
+**Erkenntnisse:** Ganz oben steht der *Fakt des Tages* – jeden Tag ein anderer, bevorzugt einer, den du länger nicht gesehen hast. *Neuer Fakt* zeigt sofort den nächsten, *Alle Erkenntnisse anzeigen* listet alles, was Dailo erkennt, nach Themen (Rhythmus, Planung, Routinen, Entwicklung, Aufwand, Kategorien, Rekorde, Gewohnheiten, Übersprungen & verschoben, Stimmung, Zeit & Fokus); neu erkannte sind markiert. Beispiele: „Lange Aufgaben überspringst du dreimal so oft“, „Meistens fehlt die Zeit“, „Am häufigsten aufgeschoben: Bericht schreiben“, „Aufgeschoben ist nicht aufgehoben“ (wie viel Verschobenes du später erledigst), „Freitags schiebst du am meisten auf“, „Gute Tage, starke Tage“, „Mit Sport geht's dir besser“, „Volle Tage drücken die Stimmung“, „Du brauchst 1,3× so lange wie geschätzt“, „Schweres unterschätzt du“, „Deine Kernzeit: 9–12 Uhr“, „Unterbrechen kostet Zeit“, „Du nimmst dir oft zu viel vor“, „Gym ist wieder dran“, „Gym dauert gemessen 1,5 Stunden statt 1 Stunde“, „Deine Tageskapazität: ≈ 3 Stunden“ oder „Deine Liste wächst“. Grundlage sind rund 95 feste Rechenregeln (`src/lib/insights.ts`), die nur dann etwas sagen, wenn genug Daten vorliegen und der Effekt deutlich ist. Keine KI, kein Internet – alles wird beim Öffnen der Statistik lokal berechnet. Gespeichert werden dafür keine zusätzlichen Daten, nur welche Kennungen (z. B. `rhythmus.chronotyp`) schon angezeigt wurden.
 
 ---
 

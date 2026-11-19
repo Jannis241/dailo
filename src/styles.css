@@ -32,6 +32,12 @@
   --heat-2: #ab9ff1;
   --heat-3: #8676ea;
   --heat-4: #5a48d6;
+  /* Stimmung: zweipolig (schlecht warm, gut kühl), „okay“ neutral grau */
+  --mood-1: #d0603f;
+  --mood-2: #eab29a;
+  --mood-3: #b5b1a8;
+  --mood-4: #a9c8e6;
+  --mood-5: #3b7fb8;
 
   --accent: #6c5ce7;
   --accent-hover: #5b4bd6;
@@ -71,6 +77,11 @@
   --heat-2: #574ba3;
   --heat-3: #7a6be0;
   --heat-4: #a397ff;
+  --mood-1: #d4683f;
+  --mood-2: #7a4632;
+  --mood-3: #4a4a50;
+  --mood-4: #2e4f72;
+  --mood-5: #3f8ad6;
 
   --accent: #8b7cff;
   --accent-hover: #9d90ff;

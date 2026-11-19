@@ -85,12 +85,15 @@ fn query_tasks(conn: &Connection, filter: &str, p: &[&dyn ToSql]) -> AppResult<V
                   WHERE w.task_id = t.id AND w.ended_at IS NULL AND w.manual_sec IS NULL),
                 (SELECT COALESCE(SUM(CASE WHEN w.manual_sec IS NOT NULL THEN w.manual_sec
                         ELSE CAST(ROUND((julianday(w.ended_at) - julianday(w.started_at)) * 86400) AS INTEGER) END), 0)
-                   FROM work_sessions w WHERE w.task_id = t.id AND (w.ended_at IS NOT NULL OR w.manual_sec IS NOT NULL))
+                   FROM work_sessions w WHERE w.task_id = t.id AND (w.ended_at IS NOT NULL OR w.manual_sec IS NOT NULL)),
+                EXISTS(SELECT 1 FROM daily_templates d WHERE d.id = t.template_id AND d.deleted_at IS NOT NULL)
          FROM tasks t
-         WHERE t.deleted_at IS NULL AND ({filter})
-         ORDER BY t.date, t.position, t.id"
+         WHERE t.deleted_at IS NULL AND t.missed_at IS NULL AND ({filter})
+         -- „+“: Sortieren darf die Wahl des Index nicht bestimmen (sonst würde für
+         -- „offen“ / „in Arbeit“ die ganze Tabelle über den Datums-Index gelesen)
+         ORDER BY +t.date, t.position, t.id"
     );
-    let mut stmt = conn.prepare(&sql)?;
+    let mut stmt = conn.prepare_cached(&sql)?;
     let mut tasks: Vec<Task> = stmt
         .query_map(p, |r| {
             Ok(Task {
@@ -113,6 +116,7 @@ fn query_tasks(conn: &Connection, filter: &str, p: &[&dyn ToSql]) -> AppResult<V
                 in_progress: r.get(14)?,
                 running_since: r.get(15)?,
                 worked_sec: r.get(16)?,
+                template_deleted: r.get(17)?,
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -124,10 +128,10 @@ fn query_tasks(conn: &Connection, filter: &str, p: &[&dyn ToSql]) -> AppResult<V
     let sql = format!(
         "SELECT s.id, s.task_id, s.title, s.done, s.position
          FROM subtasks s JOIN tasks t ON t.id = s.task_id
-         WHERE t.deleted_at IS NULL AND ({filter})
+         WHERE t.deleted_at IS NULL AND t.missed_at IS NULL AND ({filter})
          ORDER BY s.position, s.id"
     );
-    let mut stmt = conn.prepare(&sql)?;
+    let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map(p, |r| {
         Ok(Subtask {
             id: r.get(0)?,
@@ -147,10 +151,10 @@ fn query_tasks(conn: &Connection, filter: &str, p: &[&dyn ToSql]) -> AppResult<V
         "SELECT c.source_task_id, c.date
          FROM tasks c JOIN tasks t ON t.id = c.source_task_id
          WHERE c.deleted_at IS NULL AND c.date IS NOT NULL
-           AND t.deleted_at IS NULL AND ({filter})
+           AND t.deleted_at IS NULL AND t.missed_at IS NULL AND ({filter})
          ORDER BY c.date"
     );
-    let mut stmt = conn.prepare(&sql)?;
+    let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map(p, |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
     for row in rows {
         let (id, date) = row?;
@@ -179,27 +183,41 @@ pub fn list_general(conn: &Connection) -> AppResult<Vec<Task>> {
     query_tasks(conn, "t.date IS NULL", &[])
 }
 
-/// Unerledigte (und nicht übersprungene) manuelle Aufgaben vergangener Tage.
+/// Unerledigte (und nicht übersprungene) manuelle Aufgaben vergangener Tage –
+/// dazu eine Daily von gestern, die noch in Arbeit ist (über Mitternacht).
 pub fn list_overdue(conn: &Connection, today: &str) -> AppResult<Vec<Task>> {
     check_date(today)?;
     query_tasks(
         conn,
-        "t.kind = 'manual' AND t.done = 0 AND t.skipped_at IS NULL AND t.date IS NOT NULL AND t.date < ?1",
+        "t.done = 0 AND t.skipped_at IS NULL AND t.date IS NOT NULL AND t.date < ?1
+         AND (t.kind = 'manual' OR t.in_progress_at IS NOT NULL)",
         &[&today],
     )
+}
+
+/// Zähler der Seitenleiste: offene Aufgaben heute und offene allgemeine Aufgaben
+/// (statt dafür ganze Listen zu laden).
+pub fn open_counts(conn: &Connection, today: &str) -> AppResult<OpenCounts> {
+    check_date(today)?;
+    Ok(conn.query_row(
+        "SELECT
+            (SELECT COUNT(*) FROM tasks WHERE date = ?1 AND done = 0 AND skipped_at IS NULL AND deleted_at IS NULL AND missed_at IS NULL),
+            (SELECT COUNT(*) FROM tasks WHERE date IS NULL AND done = 0 AND deleted_at IS NULL)",
+        [today],
+        |r| Ok(OpenCounts { today: r.get(0)?, general: r.get(1)? }),
+    )?)
 }
 
 pub fn day_summaries(conn: &Connection, from: &str, to: &str) -> AppResult<Vec<DaySummary>> {
     check_date(from)?;
     check_date(to)?;
-    let mut stmt = conn.prepare(
-        "SELECT d.date,
-                (SELECT COUNT(*) FROM tasks t WHERE t.deleted_at IS NULL AND t.date = d.date),
-                (SELECT COALESCE(SUM(t.done), 0) FROM tasks t WHERE t.deleted_at IS NULL AND t.date = d.date),
-                (SELECT COALESCE(SUM(t.skipped_at IS NOT NULL), 0) FROM tasks t WHERE t.deleted_at IS NULL AND t.date = d.date),
+    let mut stmt = conn.prepare_cached(
+        "SELECT d.date, COUNT(t.id), COALESCE(SUM(t.done), 0), COALESCE(SUM(t.skipped_at IS NOT NULL), 0),
                 EXISTS(SELECT 1 FROM day_notes n WHERE n.date = d.date)
-         FROM (SELECT date FROM tasks WHERE deleted_at IS NULL AND date BETWEEN ?1 AND ?2
+         FROM (SELECT date FROM tasks WHERE deleted_at IS NULL AND missed_at IS NULL AND date BETWEEN ?1 AND ?2
                UNION SELECT date FROM day_notes WHERE date BETWEEN ?1 AND ?2) d
+         LEFT JOIN tasks t ON t.date = d.date AND t.deleted_at IS NULL AND t.missed_at IS NULL
+         GROUP BY d.date
          ORDER BY d.date",
     )?;
     let rows = stmt.query_map([from, to], |r| {
@@ -257,25 +275,89 @@ fn insert_position(conn: &Connection, date: Option<&str>) -> AppResult<i64> {
 }
 
 /// Erstellt eine neue manuelle Aufgabe. `date = None` → allgemeine Aufgabe.
+#[cfg(test)]
 pub fn create_task(
     conn: &Connection,
     title: &str,
     date: Option<&str>,
     category_id: Option<i64>,
 ) -> AppResult<Task> {
+    create_task_with(conn, title, date, category_id, None, None)
+}
+
+/// Wie `create_task`, aber gleich mit Schwierigkeit und geschätzter Dauer
+/// (z. B. übernommen von einer früheren gleichnamigen Aufgabe).
+pub fn create_task_with(
+    conn: &Connection,
+    title: &str,
+    date: Option<&str>,
+    category_id: Option<i64>,
+    difficulty: Option<i64>,
+    duration_min: Option<i64>,
+) -> AppResult<Task> {
     let title = clean_title(title)?;
     if let Some(d) = date {
         check_date(d)?;
     }
     check_category(conn, category_id)?;
+    check_effort(difficulty, duration_min)?;
     let pos = insert_position(conn, date)?;
     let now = now();
     conn.execute(
-        "INSERT INTO tasks (title, category_id, date, position, kind, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, 'manual', ?5, ?5)",
-        params![title, category_id, date, pos, now],
+        "INSERT INTO tasks (title, category_id, date, position, kind, difficulty, duration_min, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, 'manual', ?5, ?6, ?7, ?7)",
+        params![title, category_id, date, pos, difficulty, duration_min, now],
     )?;
     get_task(conn, conn.last_insert_rowid())
+}
+
+/// Höchstens so viele verschiedene Titel liefert `task_presets`.
+const MAX_PRESETS: usize = 1000;
+
+/// Vorschläge für die Schnelleingabe: je Titel (Groß-/Kleinschreibung und
+/// Leerzeichen am Rand egal) die Werte der **zuletzt angelegten** Aufgabe, die
+/// mindestens eine Kategorie, Schwierigkeit oder Dauer hat. Titel ganz ohne
+/// solche Werte fehlen – dort gäbe es nichts zu übernehmen. Neueste zuerst.
+pub fn task_presets(conn: &Connection) -> AppResult<Vec<TaskPreset>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT title, category_id, difficulty, duration_min, COALESCE(date, date(created_at, 'localtime'))
+         FROM tasks WHERE deleted_at IS NULL AND missed_at IS NULL
+         ORDER BY created_at DESC, id DESC",
+    )?;
+    type Row = (String, Option<i64>, Option<i64>, Option<i64>, Option<String>);
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+    // Normalisierung in Rust statt SQL: SQLites lower() kennt keine Umlaute
+    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut groups: Vec<(Option<TaskPreset>, i64)> = Vec::new();
+    for row in rows {
+        let (title, category_id, difficulty, duration_min, date): Row = row?;
+        let key = title.trim().to_lowercase();
+        if key.is_empty() {
+            continue;
+        }
+        let i = *index.entry(key).or_insert_with(|| {
+            groups.push((None, 0));
+            groups.len() - 1
+        });
+        let group = &mut groups[i];
+        group.1 += 1;
+        let has_values = category_id.is_some() || difficulty.is_some() || duration_min.is_some();
+        if group.0.is_none() && has_values {
+            group.0 = Some(TaskPreset {
+                title: title.trim().to_string(),
+                category_id,
+                difficulty,
+                duration_min,
+                date,
+                uses: 0,
+            });
+        }
+    }
+    Ok(groups
+        .into_iter()
+        .filter_map(|(preset, uses)| preset.map(|p| TaskPreset { uses, ..p }))
+        .take(MAX_PRESETS)
+        .collect())
 }
 
 fn touch_task(conn: &Connection, sql: &str, p: &[&dyn ToSql]) -> AppResult<()> {
@@ -339,7 +421,8 @@ pub fn complete_today(conn: &mut Connection, id: i64, today: &str) -> AppResult<
     check_date(today)?;
     let tx = conn.transaction()?;
     let task = get_task(&tx, id)?;
-    if task.date.is_some() && task.date.as_deref() != Some(today) {
+    // Daily Aufgaben zählen immer an ihrem eigenen Tag
+    if task.kind != "daily" && task.date.is_some() && task.date.as_deref() != Some(today) {
         move_task(&tx, id, Some(today), today)?;
     }
     set_task_done(&tx, id, true)?;
@@ -570,7 +653,8 @@ pub fn start_work(conn: &mut Connection, id: i64, today: &str) -> AppResult<Task
         Some(d) if d > today => {
             return Err(AppError::msg("Hole die Aufgabe zuerst auf heute, um daran zu arbeiten."))
         }
-        Some(d) if d < today => {
+        // eine Daily (z. B. über Mitternacht in Arbeit) bleibt an ihrem Tag
+        Some(d) if d < today && task.kind != "daily" => {
             move_task(&tx, id, Some(today), today)?;
         }
         _ => {}
@@ -594,6 +678,8 @@ pub fn start_work(conn: &mut Connection, id: i64, today: &str) -> AppResult<Task
             params![id, now],
         )?;
     }
+    // eine andere Daily von gestern ist jetzt nicht mehr in Arbeit → verpasst
+    retire_past_dailies(&tx, today)?;
     tx.commit()?;
     get_task(conn, id)
 }
@@ -745,14 +831,14 @@ pub fn freeze_sort(conn: &mut Connection, mode: &str) -> AppResult<()> {
     let tx = conn.transaction()?;
     // (id, Liste, offen, Schlüssel, Position)
     let rows: Vec<(i64, Option<String>, bool, Option<i64>, i64)> = {
-        let mut stmt = tx.prepare(
+        let mut stmt = tx.prepare_cached(
             "SELECT t.id, t.date, t.done = 0 AND t.skipped_at IS NULL,
                     CASE ?1 WHEN 'category' THEN c.position
                             WHEN 'duration_asc' THEN t.duration_min WHEN 'duration_desc' THEN t.duration_min
                             ELSE t.difficulty END,
                     t.position
              FROM tasks t LEFT JOIN categories c ON c.id = t.category_id
-             WHERE t.deleted_at IS NULL
+             WHERE t.deleted_at IS NULL AND t.missed_at IS NULL
              ORDER BY t.date, t.position, t.id",
         )?;
         let rows = stmt.query_map([mode], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
@@ -789,7 +875,7 @@ pub fn freeze_sort(conn: &mut Connection, mode: &str) -> AppResult<()> {
 /// Aufgaben, die von diesem Tag weg verschoben wurden.
 pub fn list_postponed(conn: &Connection, date: &str) -> AppResult<Vec<Postponed>> {
     check_date(date)?;
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT p.task_id, t.title, t.category_id, p.from_date, p.to_date, t.date, t.done
          FROM postponements p JOIN tasks t ON t.id = p.task_id
          WHERE p.from_date = ?1 AND t.deleted_at IS NULL
@@ -961,13 +1047,23 @@ pub fn reorder_subtasks(conn: &mut Connection, task_id: i64, ids: &[i64]) -> App
 // Daily-Vorlagen
 // ---------------------------------------------------------------------------
 
+/// Alle (nicht gelöschten) Daily-Vorlagen.
 pub fn list_templates(conn: &Connection) -> AppResult<Vec<Template>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, title, notes, category_id, active, position, difficulty, duration_min
-         FROM daily_templates ORDER BY position, id",
+    load_templates(conn, false)
+}
+
+/// Auch gelöschte Vorlagen – für Statistik und Erkenntnisse (ihr Verlauf bleibt).
+pub fn list_template_history(conn: &Connection) -> AppResult<Vec<Template>> {
+    load_templates(conn, true)
+}
+
+fn load_templates(conn: &Connection, include_deleted: bool) -> AppResult<Vec<Template>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, title, notes, category_id, active, position, difficulty, duration_min, deleted_at IS NOT NULL
+         FROM daily_templates WHERE ?1 OR deleted_at IS NULL ORDER BY position, id",
     )?;
     let mut templates: Vec<Template> = stmt
-        .query_map([], |r| {
+        .query_map([include_deleted], |r| {
             Ok(Template {
                 id: r.get(0)?,
                 title: r.get(1)?,
@@ -978,10 +1074,11 @@ pub fn list_templates(conn: &Connection) -> AppResult<Vec<Template>> {
                 subtasks: Vec::new(),
                 difficulty: r.get(6)?,
                 duration_min: r.get(7)?,
+                deleted: r.get(8)?,
             })
         })?
         .collect::<Result<_, _>>()?;
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT id, template_id, title, position FROM template_subtasks ORDER BY position, id",
     )?;
     let mut subs: HashMap<i64, Vec<TemplateSubtask>> = HashMap::new();
@@ -1081,7 +1178,7 @@ pub fn set_template_active(conn: &mut Connection, id: i64, active: bool, today: 
     let tx = conn.transaction()?;
     touch_template(
         &tx,
-        "UPDATE daily_templates SET active = ?1, updated_at = ?2 WHERE id = ?3",
+        "UPDATE daily_templates SET active = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL",
         &[&active, &now(), &id],
     )?;
     if active {
@@ -1109,9 +1206,83 @@ pub fn set_template_duration(conn: &Connection, id: i64, duration_min: Option<i6
     )
 }
 
-/// Löscht eine Vorlage. Bereits erzeugte Tagesaufgaben bleiben bestehen.
+/// Löscht eine Vorlage: Ab jetzt wird sie nicht mehr erzeugt und taucht nicht
+/// mehr in der Liste auf. Bereits erzeugte Tagesaufgaben bleiben bestehen. Gibt
+/// es schon Verlauf, bleibt sie (als gelöscht markiert) für die Statistik erhalten.
 pub fn delete_template(conn: &Connection, id: i64) -> AppResult<()> {
-    touch_template(conn, "DELETE FROM daily_templates WHERE id = ?1", &[&id])
+    touch_template(
+        conn,
+        "UPDATE daily_templates SET deleted_at = ?1, active = 0, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+        &[&now(), &id],
+    )?;
+    purge_unused_templates(conn)
+}
+
+/// Entfernt gelöschte Vorlagen endgültig, sobald nichts mehr auf sie verweist.
+fn purge_unused_templates(conn: &Connection) -> AppResult<()> {
+    conn.execute(
+        "DELETE FROM daily_templates WHERE deleted_at IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.template_id = daily_templates.id)
+           AND NOT EXISTS (SELECT 1 FROM missed_dailies m WHERE m.template_id = daily_templates.id)",
+        [],
+    )?;
+    Ok(())
+}
+
+/// Einmalig (Migration): Daily Aufgaben und verpasste Einträge, deren Vorlage
+/// früher endgültig gelöscht wurde, werden über den Namen wieder einer Vorlage
+/// zugeordnet – einer bestehenden gleichnamigen oder einer neuen, als gelöscht
+/// markierten. So erscheint ihr Verlauf wieder in der Statistik.
+pub fn recover_orphan_dailies(conn: &Connection) -> AppResult<()> {
+    let key = |t: &str| t.trim().to_lowercase();
+    let mut by_title: HashMap<String, i64> = HashMap::new();
+    {
+        let mut stmt = conn.prepare_cached("SELECT id, title FROM daily_templates ORDER BY id")?;
+        for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+            let (id, title) = row?;
+            by_title.entry(key(&title)).or_insert(id);
+        }
+    }
+    // (Quelle, id, Titel, Kategorie) – neueste zuerst, damit eine neue Vorlage deren Titel bekommt
+    let mut orphans: Vec<(bool, i64, String, Option<i64>)> = Vec::new();
+    {
+        let mut stmt = conn.prepare_cached(
+            "SELECT 1, id, title, category_id, date FROM tasks WHERE kind = 'daily' AND template_id IS NULL
+             UNION ALL
+             SELECT 0, id, title, category_id, date FROM missed_dailies WHERE template_id IS NULL
+             ORDER BY 5 DESC",
+        )?;
+        for row in stmt.query_map([], |r| Ok((r.get::<_, bool>(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))? {
+            orphans.push(row?);
+        }
+    }
+    let now = now();
+    for (is_task, id, title, category_id) in orphans {
+        let k = key(&title);
+        if k.is_empty() {
+            continue;
+        }
+        let tpl = match by_title.get(&k) {
+            Some(&t) => t,
+            None => {
+                conn.execute(
+                    "INSERT INTO daily_templates (title, category_id, active, position, created_at, updated_at, deleted_at)
+                     VALUES (?1, ?2, 0, (SELECT COALESCE(MAX(position), -1) + 1 FROM daily_templates), ?3, ?3, ?3)",
+                    params![title.trim(), category_id, now],
+                )?;
+                let t = conn.last_insert_rowid();
+                by_title.insert(k, t);
+                t
+            }
+        };
+        if is_task {
+            // höchstens eine Instanz je Vorlage und Tag – Doppelte bleiben ohne Zuordnung
+            conn.execute("UPDATE OR IGNORE tasks SET template_id = ?1 WHERE id = ?2", params![tpl, id])?;
+        } else {
+            conn.execute("UPDATE missed_dailies SET template_id = ?1 WHERE id = ?2", params![tpl, id])?;
+        }
+    }
+    Ok(())
 }
 
 pub fn reorder_templates(conn: &mut Connection, ids: &[i64]) -> AppResult<()> {
@@ -1171,9 +1342,9 @@ pub fn reorder_template_subtasks(conn: &mut Connection, template_id: i64, ids: &
 /// diese Vorlage an diesem Tag bereits eine erzeugt (auch wenn sie inzwischen
 /// gelöscht wurde). Neue Daily Aufgaben werden oben in die Tagesliste eingefügt.
 fn generate_for_date(conn: &Connection, date: &str, only: Option<i64>) -> AppResult<usize> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT id, title, notes, category_id, difficulty, duration_min FROM daily_templates
-         WHERE active = 1 AND (?2 IS NULL OR id = ?2)
+         WHERE active = 1 AND deleted_at IS NULL AND (?2 IS NULL OR id = ?2)
            AND id NOT IN (SELECT template_id FROM daily_generations WHERE date = ?1)
          ORDER BY position, id",
     )?;
@@ -1215,6 +1386,35 @@ fn generate_for_date(conn: &Connection, date: &str, only: Option<i64>) -> AppRes
     Ok(created)
 }
 
+/// Räumt unerledigte Daily Aufgaben vergangener Tage ab (idempotent):
+/// * Für die Statistik wird festgehalten, dass sie verpasst wurden.
+/// * Ohne gemessene Zeit werden sie gelöscht, mit gemessener Zeit nur
+///   ausgeblendet (`missed_at`) – die Arbeitszeit bleibt so in der Statistik.
+/// * Eine Daily **in Arbeit** bleibt bestehen (z. B. Zeit läuft über
+///   Mitternacht), bis sie abgehakt oder nicht mehr in Arbeit ist.
+///
+/// Bewusst übersprungene Dailys sind nicht „verpasst“ – sie bleiben als solche erhalten.
+pub fn retire_past_dailies(conn: &Connection, today: &str) -> AppResult<()> {
+    const PAST_OPEN: &str = "kind = 'daily' AND done = 0 AND skipped_at IS NULL AND date < ?1
+        AND missed_at IS NULL AND in_progress_at IS NULL";
+    conn.execute(
+        &format!(
+            "INSERT INTO missed_dailies (date, template_id, title, category_id)
+             SELECT date, template_id, title, category_id FROM tasks WHERE {PAST_OPEN} AND deleted_at IS NULL"
+        ),
+        [today],
+    )?;
+    conn.execute(
+        &format!(
+            "UPDATE tasks SET missed_at = ?2 WHERE {PAST_OPEN} AND deleted_at IS NULL
+               AND EXISTS (SELECT 1 FROM work_sessions w WHERE w.task_id = tasks.id)"
+        ),
+        params![today, now()],
+    )?;
+    conn.execute(&format!("DELETE FROM tasks WHERE {PAST_OPEN}"), [today])?;
+    Ok(())
+}
+
 /// Bereitet den heutigen Tag vor (idempotent, beliebig oft aufrufbar):
 /// 1. Unerledigte Daily Aufgaben vergangener Tage werden entfernt – verpasste
 ///    Routinen werden nicht nachgeholt.
@@ -1224,18 +1424,7 @@ fn generate_for_date(conn: &Connection, date: &str, only: Option<i64>) -> AppRes
 pub fn ensure_day(conn: &mut Connection, today: &str) -> AppResult<usize> {
     check_date(today)?;
     let tx = conn.transaction()?;
-    // Für die Statistik festhalten, dass sie verpasst wurden (nur Titel/Kategorie).
-    // Bewusst übersprungene Dailys sind nicht „verpasst“ – sie bleiben als solche erhalten.
-    tx.execute(
-        "INSERT INTO missed_dailies (date, template_id, title, category_id)
-         SELECT date, template_id, title, category_id FROM tasks
-         WHERE kind = 'daily' AND done = 0 AND skipped_at IS NULL AND date < ?1 AND deleted_at IS NULL",
-        [today],
-    )?;
-    tx.execute(
-        "DELETE FROM tasks WHERE kind = 'daily' AND done = 0 AND skipped_at IS NULL AND date < ?1",
-        [today],
-    )?;
+    retire_past_dailies(&tx, today)?;
     let created = generate_for_date(&tx, today, None)?;
     if let Some(days) = retention_days(&tx)? {
         apply_retention(&tx, today, days)?;
@@ -1257,7 +1446,7 @@ fn check_color(color: &str) -> AppResult<()> {
 }
 
 pub fn list_categories(conn: &Connection) -> AppResult<Vec<Category>> {
-    let mut stmt = conn.prepare("SELECT id, name, color, position FROM categories ORDER BY position, id")?;
+    let mut stmt = conn.prepare_cached("SELECT id, name, color, position FROM categories ORDER BY position, id")?;
     let rows = stmt.query_map([], |r| {
         Ok(Category {
             id: r.get(0)?,
@@ -1358,7 +1547,7 @@ pub fn get_setting(conn: &Connection, key: &str) -> AppResult<Option<String>> {
 }
 
 pub fn get_settings(conn: &Connection) -> AppResult<HashMap<String, String>> {
-    let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
+    let mut stmt = conn.prepare_cached("SELECT key, value FROM settings")?;
     let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
@@ -1407,8 +1596,8 @@ fn retention_cutoff(today: &str, days: i64) -> AppResult<String> {
     Ok((d - chrono::Duration::days(days)).format("%Y-%m-%d").to_string())
 }
 
-/// Abgeschlossen = erledigt oder übersprungen.
-const FINISHED: &str = "(done = 1 OR skipped_at IS NOT NULL)";
+/// Abgeschlossen = erledigt, übersprungen oder (ausgeblendet) verpasst.
+const FINISHED: &str = "(done = 1 OR skipped_at IS NOT NULL OR missed_at IS NOT NULL)";
 
 /// Wie viele Einträge würden bei dieser Aufbewahrungsdauer gelöscht?
 /// Gelöscht wird nur Vergangenes, das erledigt oder übersprungen ist (offene Aufgaben nie).
@@ -1437,12 +1626,27 @@ pub fn apply_retention(conn: &Connection, today: &str, days: i64) -> AppResult<u
     n += conn.execute("DELETE FROM day_notes WHERE date < ?1", [&cutoff])?;
     conn.execute("DELETE FROM postponements WHERE from_date < ?1", [&cutoff])?;
     conn.execute("DELETE FROM daily_generations WHERE date < ?1", [&cutoff])?;
+    purge_unused_templates(conn)?;
     Ok(n)
 }
 
 // ---------------------------------------------------------------------------
 // Statistiken
 // ---------------------------------------------------------------------------
+
+/// Geschätzte Minuten der erledigten Aufgaben je Tag (nur Tage mit Schätzungen)
+/// – Grundlage für „Wie viel schaffst du an einem Tag?“.
+pub fn done_minutes(conn: &Connection, from: &str, to: &str) -> AppResult<Vec<DayMinutes>> {
+    check_date(from)?;
+    check_date(to)?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT date, SUM(duration_min) FROM tasks
+         WHERE done = 1 AND deleted_at IS NULL AND duration_min IS NOT NULL AND date BETWEEN ?1 AND ?2
+         GROUP BY date ORDER BY date",
+    )?;
+    let rows = stmt.query_map([from, to], |r| Ok(DayMinutes { date: r.get(0)?, minutes: r.get(1)? }))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
 
 fn streaks(done_dates: &std::collections::BTreeSet<NaiveDate>, today: NaiveDate) -> (i64, i64) {
     // aktuelle Serie: heute zählt, wenn erledigt – sonst ab gestern rückwärts
@@ -1480,12 +1684,12 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
 
     // Tage
     let mut days: std::collections::BTreeMap<String, DayStat> = std::collections::BTreeMap::new();
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT date, COUNT(*), COALESCE(SUM(done), 0),
                 COALESCE(SUM(kind = 'daily'), 0), COALESCE(SUM(kind = 'daily' AND done = 1), 0),
                 COALESCE(SUM(duration_min), 0), COALESCE(SUM(CASE WHEN done = 1 THEN duration_min END), 0),
                 COALESCE(SUM(skipped_at IS NOT NULL), 0), COALESCE(SUM(kind = 'daily' AND skipped_at IS NOT NULL), 0)
-         FROM tasks WHERE deleted_at IS NULL AND date IS NOT NULL AND date <= ?1
+         FROM tasks WHERE deleted_at IS NULL AND missed_at IS NULL AND date IS NOT NULL AND date <= ?1
          GROUP BY date",
     )?;
     for row in stmt.query_map([&horizon], |r| {
@@ -1507,14 +1711,14 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
         let d = row?;
         days.insert(d.date.clone(), d);
     }
-    let mut stmt = conn.prepare("SELECT date, COUNT(*) FROM missed_dailies GROUP BY date")?;
+    let mut stmt = conn.prepare_cached("SELECT date, COUNT(*) FROM missed_dailies GROUP BY date")?;
     for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
         let (date, n) = row?;
         days.entry(date.clone())
             .or_insert_with(|| DayStat { date, ..Default::default() })
             .missed = n;
     }
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT p.from_date, COUNT(*) FROM postponements p JOIN tasks t ON t.id = p.task_id
          WHERE t.deleted_at IS NULL GROUP BY p.from_date",
     )?;
@@ -1524,7 +1728,7 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
             .or_insert_with(|| DayStat { date, ..Default::default() })
             .postponed = n;
     }
-    let mut stmt = conn.prepare("SELECT date, mood FROM day_notes WHERE mood IS NOT NULL AND date <= ?1")?;
+    let mut stmt = conn.prepare_cached("SELECT date, mood FROM day_notes WHERE mood IS NOT NULL AND date <= ?1")?;
     for row in stmt.query_map([today], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
         let (date, m) = row?;
         days.entry(date.clone())
@@ -1536,7 +1740,7 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
     const DONE_IN_RANGE: &str = "deleted_at IS NULL AND done = 1
         AND COALESCE(date, date(done_at, 'localtime')) BETWEEN ?1 AND ?2";
 
-    let mut stmt = conn.prepare(&format!(
+    let mut stmt = conn.prepare_cached(&format!(
         "SELECT category_id, COUNT(*), COALESCE(SUM(duration_min), 0) FROM tasks
          WHERE {DONE_IN_RANGE} GROUP BY category_id ORDER BY COUNT(*) DESC"
     ))?;
@@ -1547,7 +1751,7 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
         .collect::<Result<_, _>>()?;
 
     let mut hours = vec![0i64; 24];
-    let mut stmt = conn.prepare(&format!(
+    let mut stmt = conn.prepare_cached(&format!(
         "SELECT CAST(strftime('%H', done_at, 'localtime') AS INTEGER), COUNT(*) FROM tasks
          WHERE {DONE_IN_RANGE} AND done_at IS NOT NULL GROUP BY 1"
     ))?;
@@ -1559,7 +1763,7 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
     }
 
     let mut difficulty = vec![0i64; 10];
-    let mut stmt = conn.prepare(&format!(
+    let mut stmt = conn.prepare_cached(&format!(
         "SELECT difficulty, COUNT(*) FROM tasks WHERE {DONE_IN_RANGE} AND difficulty IS NOT NULL GROUP BY 1"
     ))?;
     for row in stmt.query_map([from, today], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
@@ -1586,7 +1790,7 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
     // Übersprungen im Zeitraum (immer einem Tag zugeordnet)
     const SKIPPED_IN_RANGE: &str = "deleted_at IS NULL AND skipped_at IS NOT NULL AND date BETWEEN ?1 AND ?2";
     let mut skip_reasons = vec![0i64; SKIP_REASONS.len() + 1];
-    let mut stmt = conn.prepare(&format!(
+    let mut stmt = conn.prepare_cached(&format!(
         "SELECT skip_reason, COUNT(*) FROM tasks WHERE {SKIPPED_IN_RANGE} GROUP BY 1"
     ))?;
     for row in stmt.query_map([from, today], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)))? {
@@ -1599,13 +1803,13 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
     // Alles, was im Zeitraum für einen Tag geplant war: Tagesaufgaben + Verschiebungen
     const PLANNED: &str = "WITH planned AS (
             SELECT category_id AS cat, title, skipped_at IS NOT NULL AS sk, 0 AS pp
-            FROM tasks WHERE deleted_at IS NULL AND date BETWEEN ?1 AND ?2
+            FROM tasks WHERE deleted_at IS NULL AND missed_at IS NULL AND date BETWEEN ?1 AND ?2
             UNION ALL
             SELECT t.category_id, t.title, 0, 1
             FROM postponements p JOIN tasks t ON t.id = p.task_id
             WHERE t.deleted_at IS NULL AND p.from_date BETWEEN ?1 AND ?2)";
     // je Kategorie: übersprungen + verschoben / eingeplant
-    let mut stmt = conn.prepare(&format!(
+    let mut stmt = conn.prepare_cached(&format!(
         "{PLANNED} SELECT cat, SUM(sk), SUM(pp), COUNT(*) FROM planned
          GROUP BY cat HAVING SUM(sk) + SUM(pp) > 0 ORDER BY SUM(sk) + SUM(pp) DESC"
     ))?;
@@ -1614,17 +1818,31 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
             Ok(SkipGroup { category_id: r.get(0)?, title: String::new(), skipped: r.get(1)?, postponed: r.get(2)?, total: r.get(3)? })
         })?
         .collect::<Result<_, _>>()?;
-    // am häufigsten übersprungen/verschoben (gleicher Titel = gleiche Aufgabe)
-    let mut stmt = conn.prepare(&format!(
-        "{PLANNED} SELECT MIN(title), SUM(sk), SUM(pp), COUNT(*), MAX(cat) FROM planned
-         GROUP BY lower(trim(title)) HAVING SUM(sk) + SUM(pp) > 0
-         ORDER BY SUM(sk) + SUM(pp) DESC, COUNT(*) DESC LIMIT 5"
-    ))?;
-    let skipped_titles = stmt
-        .query_map([from, today], |r| {
-            Ok(SkipGroup { title: r.get(0)?, skipped: r.get(1)?, postponed: r.get(2)?, total: r.get(3)?, category_id: r.get(4)? })
-        })?
-        .collect::<Result<_, _>>()?;
+    // am häufigsten übersprungen/verschoben (gleicher Titel = gleiche Aufgabe).
+    // Gruppiert wird in Rust: SQLites lower() kennt keine Umlaute („Übung“ = „übung“).
+    let mut stmt = conn.prepare_cached(&format!("{PLANNED} SELECT title, sk, pp, cat FROM planned"))?;
+    let mut groups: HashMap<String, SkipGroup> = HashMap::new();
+    for row in stmt.query_map([from, today], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, Option<i64>>(3)?))
+    })? {
+        let (title, sk, pp, cat) = row?;
+        let title = title.trim().to_string();
+        let g = groups.entry(title.to_lowercase()).or_insert_with(|| SkipGroup {
+            category_id: None, title: title.clone(), skipped: 0, postponed: 0, total: 0,
+        });
+        if title < g.title {
+            g.title = title;
+        }
+        g.skipped += sk;
+        g.postponed += pp;
+        g.total += 1;
+        g.category_id = g.category_id.max(cat);
+    }
+    let mut skipped_titles: Vec<SkipGroup> = groups.into_values().filter(|g| g.skipped + g.postponed > 0).collect();
+    skipped_titles.sort_by(|a, b| {
+        (b.skipped + b.postponed).cmp(&(a.skipped + a.postponed)).then(b.total.cmp(&a.total)).then(a.title.cmp(&b.title))
+    });
+    skipped_titles.truncate(5);
     let (postponed_total, postponed_later_done, postponed_to_general): (i64, i64, i64) = conn.query_row(
         "SELECT COUNT(*), COALESCE(SUM(t.done), 0), COALESCE(SUM(p.to_date IS NULL), 0)
          FROM postponements p JOIN tasks t ON t.id = p.task_id
@@ -1649,11 +1867,11 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
     let today_d = NaiveDate::parse_from_str(today, "%Y-%m-%d").unwrap();
     let mut templates = Vec::new();
     let mut active_templates = 0;
-    for t in list_templates(conn)? {
-        if t.active {
+    for t in list_template_history(conn)? {
+        if t.active && !t.deleted {
             active_templates += 1;
         }
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "SELECT date FROM tasks WHERE template_id = ?1 AND done = 1 AND deleted_at IS NULL",
         )?;
         let done_dates: std::collections::BTreeSet<NaiveDate> = stmt
@@ -1679,10 +1897,15 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
             params![t.id, from, today],
             |r| r.get(0),
         )?;
+        // gelöschte Vorlagen nur, wenn sie im Zeitraum Verlauf haben
+        if t.deleted && done + missed + skipped == 0 {
+            continue;
+        }
         templates.push(TemplateStat {
             template_id: t.id,
             title: t.title,
             active: t.active,
+            deleted: t.deleted,
             done,
             missed,
             skipped,
@@ -1718,7 +1941,7 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
 /// in der Oberfläche.
 pub fn insight_data(conn: &Connection, today: &str) -> AppResult<InsightData> {
     check_date(today)?;
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT t.id, t.date, t.kind = 'daily', t.done,
                 strftime('%Y-%m-%d %H:%M', t.done_at, 'localtime'),
                 COALESCE(date(t.created_at, 'localtime'), t.date, ?1),
@@ -1728,7 +1951,8 @@ pub fn insight_data(conn: &Connection, today: &str) -> AppResult<InsightData> {
                 t.notes <> '',
                 t.skipped_at IS NOT NULL,
                 strftime('%Y-%m-%d %H:%M', t.skipped_at, 'localtime'),
-                t.skip_reason
+                t.skip_reason,
+                t.missed_at IS NOT NULL
          FROM tasks t WHERE t.deleted_at IS NULL",
     )?;
     let tasks = stmt
@@ -1751,14 +1975,15 @@ pub fn insight_data(conn: &Connection, today: &str) -> AppResult<InsightData> {
                 skipped: r.get(14)?,
                 skipped_at: r.get(15)?,
                 skip_reason: r.get(16)?,
+                missed: r.get(17)?,
             })
         })?
         .collect::<Result<_, _>>()?;
-    let mut stmt = conn.prepare("SELECT date, template_id FROM missed_dailies")?;
+    let mut stmt = conn.prepare_cached("SELECT date, template_id FROM missed_dailies")?;
     let missed = stmt
         .query_map([], |r| Ok(FactMissed { date: r.get(0)?, template_id: r.get(1)? }))?
         .collect::<Result<_, _>>()?;
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT p.task_id, p.from_date, p.to_date, t.title, t.category_id, t.difficulty, t.duration_min,
                 COALESCE(date(t.created_at, 'localtime'), p.from_date), t.done
          FROM postponements p JOIN tasks t ON t.id = p.task_id
@@ -1780,11 +2005,11 @@ pub fn insight_data(conn: &Connection, today: &str) -> AppResult<InsightData> {
         })?
         .collect::<Result<_, _>>()?;
     // Nur die Stimmung – der Notiztext wird nie ausgewertet.
-    let mut stmt = conn.prepare("SELECT date, mood FROM day_notes WHERE mood IS NOT NULL AND date <= ?1 ORDER BY date")?;
+    let mut stmt = conn.prepare_cached("SELECT date, mood FROM day_notes WHERE mood IS NOT NULL AND date <= ?1 ORDER BY date")?;
     let moods = stmt
         .query_map([today], |r| Ok(FactMood { date: r.get(0)?, mood: r.get(1)? }))?
         .collect::<Result<_, _>>()?;
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT w.task_id,
                 strftime('%Y-%m-%dT%H:%M:%S', w.started_at, 'localtime'),
                 strftime('%Y-%m-%dT%H:%M:%S', w.ended_at, 'localtime'),
@@ -2983,6 +3208,226 @@ mod tests {
     }
 
     #[test]
+    fn create_task_with_effort_is_validated() {
+        let c = conn();
+        let sport = list_categories(&c).unwrap()[2].id;
+        let t = create_task_with(&c, "Gym", Some(WED), Some(sport), Some(6), Some(60)).unwrap();
+        assert_eq!((t.category_id, t.difficulty, t.duration_min), (Some(sport), Some(6), Some(60)));
+        assert!(create_task_with(&c, "Gym", Some(WED), None, Some(11), None).is_err());
+        assert!(create_task_with(&c, "Gym", Some(WED), None, None, Some(0)).is_err());
+        assert!(create_task_with(&c, "Gym", None, Some(9999), None, None).is_err());
+        assert_eq!(list_day(&c, WED).unwrap().len(), 1, "fehlgeschlagene Versuche legen nichts an");
+    }
+
+    #[test]
+    fn presets_take_the_latest_task_with_values_per_title() {
+        let c = conn();
+        let cats = list_categories(&c).unwrap();
+        let (sport, privat) = (cats[2].id, cats[1].id);
+        create_task_with(&c, "Gym", Some(MON), Some(privat), Some(3), Some(30)).unwrap();
+        create_task_with(&c, "gym ", Some(TUE), Some(sport), Some(6), Some(60)).unwrap();
+        // jüngste „Gym“ ganz ohne Werte: liefert nichts, zählt aber mit
+        create_task(&c, "GYM", Some(WED), None).unwrap();
+        create_task(&c, "Einkaufen", Some(WED), None).unwrap();
+        create_task_with(&c, "Übung", None, None, Some(4), None).unwrap();
+        create_task_with(&c, "übung", Some(WED), None, None, Some(15)).unwrap();
+        let gone = create_task_with(&c, "Zahnarzt", Some(WED), None, None, Some(45)).unwrap();
+        delete_task(&c, gone.id).unwrap();
+
+        let p = task_presets(&c).unwrap();
+        let titles: Vec<_> = p.iter().map(|p| p.title.as_str()).collect();
+        assert_eq!(titles, ["übung", "gym"], "neueste zuerst, ohne Werte und gelöscht fehlen");
+        let gym = &p[1];
+        assert_eq!((gym.category_id, gym.difficulty, gym.duration_min), (Some(sport), Some(6), Some(60)));
+        assert_eq!(gym.date.as_deref(), Some(TUE));
+        assert_eq!(gym.uses, 3);
+        // Umlaute werden unabhängig von Groß-/Kleinschreibung zusammengefasst
+        assert_eq!((p[0].difficulty, p[0].duration_min, p[0].uses), (None, Some(15), 2));
+    }
+
+    #[test]
+    fn presets_include_daily_instances_and_general_tasks() {
+        let mut c = conn();
+        let tpl = create_template(&mut c, "Lesen", None, MON).unwrap();
+        set_template_duration(&c, tpl.id, Some(20)).unwrap();
+        ensure_day(&mut c, TUE).unwrap();
+        create_task_with(&c, "Fahrrad reparieren", None, None, Some(5), None).unwrap();
+        let p = task_presets(&c).unwrap();
+        let lesen = p.iter().find(|p| p.title == "Lesen").expect("Daily-Instanz liefert Werte");
+        assert_eq!((lesen.duration_min, lesen.date.as_deref()), (Some(20), Some(TUE)));
+        let rad = p.iter().find(|p| p.title == "Fahrrad reparieren").unwrap();
+        assert_eq!(rad.difficulty, Some(5));
+        assert!(rad.date.is_some(), "allgemeine Aufgabe: Tag des Anlegens");
+    }
+
+    #[test]
+    fn missed_daily_with_measured_time_keeps_the_time() {
+        let mut c = conn();
+        let tpl = create_template(&mut c, "Gym", None, MON).unwrap();
+        let gym = list_day(&c, MON).unwrap()[0].clone();
+        set_worked_time(&c, gym.id, 45 * 60).unwrap();
+        ensure_day(&mut c, TUE).unwrap();
+        // aus den Listen verschwunden, als verpasst gezählt …
+        assert!(list_day(&c, MON).unwrap().is_empty());
+        let s = stats(&c, TUE, None).unwrap();
+        assert!(s.days.iter().all(|d| d.date != MON || (d.total == 0 && d.missed == 1)));
+        assert_eq!(s.templates.iter().find(|t| t.template_id == tpl.id).unwrap().missed, 1);
+        // … aber die Zeit bleibt – mit Titel, für die Arbeitszeit-Statistik
+        let data = insight_data(&c, TUE).unwrap();
+        assert_eq!(data.work.iter().map(|w| w.seconds).sum::<i64>(), 45 * 60);
+        let t = data.tasks.iter().find(|t| t.id == gym.id).unwrap();
+        assert!(t.missed && !t.done);
+        assert!(day_summaries(&c, MON, MON).unwrap().is_empty());
+        // ohne Zeit wird wie bisher gelöscht; erneutes Vorbereiten zählt nichts doppelt
+        ensure_day(&mut c, WED).unwrap();
+        ensure_day(&mut c, WED).unwrap();
+        assert_eq!(stats(&c, WED, None).unwrap().days.iter().map(|d| d.missed).sum::<i64>(), 2);
+        // Aufbewahrung räumt ausgeblendete Dailys mit auf
+        assert!(retention_preview(&c, "2027-06-01", 90).unwrap() >= 1);
+    }
+
+    #[test]
+    fn daily_in_progress_over_midnight_stays_until_done() {
+        let mut c = conn();
+        create_template(&mut c, "Gym", None, MON).unwrap();
+        let gym = list_day(&c, MON).unwrap()[0].clone();
+        start_work(&mut c, gym.id, MON).unwrap();
+        ensure_day(&mut c, TUE).unwrap();
+        // bleibt an ihrem Tag, in Arbeit, und erscheint bei „Offen von früheren Tagen“
+        let still = get_task(&c, gym.id).unwrap();
+        assert!(still.in_progress && still.date.as_deref() == Some(MON));
+        assert_eq!(list_overdue(&c, TUE).unwrap().iter().map(|t| t.id).collect::<Vec<_>>(), [gym.id]);
+        // Pausieren und Weitermachen geht – ohne Verschieben
+        pause_work(&c, gym.id).unwrap();
+        start_work(&mut c, gym.id, TUE).unwrap();
+        assert_eq!(get_task(&c, gym.id).unwrap().date.as_deref(), Some(MON));
+        // Abhaken zählt am eigenen Tag
+        complete_today(&mut c, gym.id, TUE).unwrap();
+        let done = get_task(&c, gym.id).unwrap();
+        assert!(done.done && !done.in_progress && done.date.as_deref() == Some(MON));
+        let s = stats(&c, TUE, None).unwrap();
+        let mon = s.days.iter().find(|d| d.date == MON).unwrap();
+        assert_eq!((mon.daily_done, mon.missed), (1, 0));
+    }
+
+    #[test]
+    fn daily_left_in_progress_and_stopped_counts_as_missed() {
+        let mut c = conn();
+        create_template(&mut c, "Gym", None, MON).unwrap();
+        let gym = list_day(&c, MON).unwrap()[0].clone();
+        start_work(&mut c, gym.id, MON).unwrap();
+        ensure_day(&mut c, TUE).unwrap();
+        stop_work(&c, gym.id).unwrap();
+        retire_past_dailies(&c, TUE).unwrap();
+        assert!(get_task(&c, gym.id).is_err(), "ausgeblendet");
+        assert_eq!(stats(&c, TUE, None).unwrap().days.iter().find(|d| d.date == MON).unwrap().missed, 1);
+        // eine andere Aufgabe zu starten beendet „In Arbeit“ der gestrigen Daily ebenso
+        let tpl = create_template(&mut c, "Lesen", None, TUE).unwrap();
+        let lesen = list_day(&c, TUE).unwrap().into_iter().find(|t| t.title == "Lesen").unwrap();
+        start_work(&mut c, lesen.id, TUE).unwrap();
+        ensure_day(&mut c, WED).unwrap();
+        assert!(get_task(&c, lesen.id).is_ok(), "noch in Arbeit");
+        let other = create_task(&c, "Mails", Some(WED), None).unwrap();
+        start_work(&mut c, other.id, WED).unwrap();
+        assert!(get_task(&c, lesen.id).is_err());
+        let s = stats(&c, WED, None).unwrap();
+        assert_eq!(s.templates.iter().find(|t| t.template_id == tpl.id).unwrap().missed, 1);
+    }
+
+    #[test]
+    fn deleted_templates_keep_their_history() {
+        let mut c = conn();
+        let tpl = create_template(&mut c, "Gym", None, MON).unwrap();
+        let gym = list_day(&c, MON).unwrap()[0].clone();
+        set_task_done(&c, gym.id, true).unwrap();
+        ensure_day(&mut c, TUE).unwrap();
+        let today_gym = list_day(&c, TUE).unwrap()[0].clone();
+        assert!(!today_gym.template_deleted);
+        delete_template(&c, tpl.id).unwrap();
+        assert!(get_task(&c, today_gym.id).unwrap().template_deleted, "Instanz kennt die gelöschte Vorlage");
+        assert!(list_templates(&c).unwrap().is_empty());
+        assert!(list_template_history(&c).unwrap()[0].deleted);
+        // wird nicht mehr erzeugt und lässt sich nicht wieder einschalten
+        ensure_day(&mut c, WED).unwrap();
+        assert!(list_day(&c, WED).unwrap().is_empty());
+        assert!(set_template_active(&mut c, tpl.id, true, WED).is_err());
+        let s = stats(&c, WED, None).unwrap();
+        let t = s.templates.iter().find(|t| t.template_id == tpl.id).expect("Verlauf bleibt");
+        assert!(t.deleted && t.done == 1 && t.missed == 1);
+        assert_eq!(s.active_templates, 0);
+        // im gewählten Zeitraum ohne Verlauf: nicht aufgeführt
+        assert!(stats(&c, WED, Some(WED)).unwrap().templates.is_empty());
+        // eine Vorlage ohne jeden Verlauf verschwindet ganz
+        let fresh = create_template(&mut c, "Neu", None, WED).unwrap();
+        let inst = list_day(&c, WED).unwrap()[0].clone();
+        delete_task(&c, inst.id).unwrap();
+        purge_deleted(&c).unwrap();
+        delete_template(&c, fresh.id).unwrap();
+        assert!(list_template_history(&c).unwrap().iter().all(|t| t.id != fresh.id));
+    }
+
+    #[test]
+    fn orphaned_dailies_are_recovered_by_title() {
+        let mut c = conn();
+        let old = create_template(&mut c, "Gym", None, MON).unwrap();
+        let gym = list_day(&c, MON).unwrap()[0].clone();
+        set_task_done(&c, gym.id, true).unwrap();
+        let lesen = create_template(&mut c, "Lesen", None, MON).unwrap();
+        ensure_day(&mut c, TUE).unwrap(); // „Lesen“ am Montag verpasst
+        // so hat Version 1.2 gelöscht: Verknüpfungen gehen verloren
+        c.execute("DELETE FROM daily_templates WHERE id IN (?1, ?2)", params![old.id, lesen.id]).unwrap();
+        // „gym“ wurde danach neu angelegt
+        let again = create_template(&mut c, "gym", None, WED).unwrap();
+        recover_orphan_dailies(&c).unwrap();
+        assert_eq!(get_task(&c, gym.id).unwrap().template_id, Some(again.id), "gleichnamige Vorlage übernimmt");
+        let hist = list_template_history(&c).unwrap();
+        let rec = hist.iter().find(|t| t.title == "Lesen").expect("neue, gelöschte Vorlage");
+        assert!(rec.deleted && !rec.active);
+        let s = stats(&c, WED, None).unwrap();
+        assert_eq!(s.templates.iter().find(|t| t.template_id == rec.id).unwrap().missed, 1);
+        assert_eq!(s.templates.iter().find(|t| t.template_id == again.id).unwrap().done, 1);
+    }
+
+    #[test]
+    fn skipped_titles_group_umlauts_case_insensitively() {
+        let mut c = conn();
+        for (t, d) in [("Übung", MON), ("übung ", TUE), ("Lesen", MON)] {
+            let task = create_task(&c, t, Some(d), None).unwrap();
+            skip_tasks(&mut c, &[task.id], None, WED).unwrap();
+        }
+        let s = stats(&c, WED, None).unwrap();
+        assert_eq!(s.skipped_titles[0].title, "Übung");
+        assert_eq!((s.skipped_titles[0].skipped, s.skipped_titles[0].total), (2, 2));
+        assert_eq!(s.skipped_titles.len(), 2);
+    }
+
+    #[test]
+    fn open_counts_match_the_lists() {
+        let mut c = conn();
+        let a = create_task(&c, "A", Some(WED), None).unwrap();
+        let b = create_task(&c, "B", Some(WED), None).unwrap();
+        create_task(&c, "C", Some(WED), None).unwrap();
+        create_task(&c, "G1", None, None).unwrap();
+        let g2 = create_task(&c, "G2", None, None).unwrap();
+        set_task_done(&c, a.id, true).unwrap();
+        skip_tasks(&mut c, &[b.id], None, WED).unwrap();
+        set_task_done(&c, g2.id, true).unwrap();
+        assert_eq!(open_counts(&c, WED).unwrap(), OpenCounts { today: 1, general: 1 });
+    }
+
+    #[test]
+    fn done_minutes_per_day() {
+        let c = conn();
+        let a = create_task_with(&c, "A", Some(MON), None, None, Some(30)).unwrap();
+        let b = create_task_with(&c, "B", Some(MON), None, None, Some(45)).unwrap();
+        create_task_with(&c, "C", Some(TUE), None, None, Some(60)).unwrap();
+        set_task_done(&c, a.id, true).unwrap();
+        set_task_done(&c, b.id, true).unwrap();
+        let m = done_minutes(&c, MON, WED).unwrap();
+        assert_eq!(m, vec![DayMinutes { date: MON.into(), minutes: 75 }]);
+    }
+
+    #[test]
     fn many_tasks_perform_well() {
         let mut c = conn();
         let tx = c.transaction().unwrap();
@@ -2999,5 +3444,12 @@ mod tests {
         }
         // Debug-Build: 100 Ansichtswechsel mit 20 000 Aufgaben in der Datenbank
         assert!(start.elapsed().as_millis() < 1500, "zu langsam: {:?}", start.elapsed());
+
+        // Vorschläge werden beim Fokussieren der Eingabe geladen
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            task_presets(&c).unwrap();
+        }
+        assert!(start.elapsed().as_millis() < 1500, "Vorschläge zu langsam: {:?}", start.elapsed());
     }
 }

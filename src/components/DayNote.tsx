@@ -2,7 +2,7 @@ import { NotebookPen } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { MOODS } from "../lib/mood";
-import { attempt, useLive, useStore } from "../lib/store";
+import { attempt, useLive, useStore, useTextSaver } from "../lib/store";
 
 /**
  * Eine Notiz für den ganzen Tag – zum Journaln, für Gedanken oder als
@@ -21,6 +21,7 @@ export function DayNote({ date }: { date: string }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<number | undefined>(undefined);
   const latest = useRef("");
+  const save = useTextSaver((v) => api.setDayNoteText(date, v));
 
   // Stand vom Server übernehmen – aber nie, während hier getippt wird
   useEffect(() => {
@@ -37,17 +38,17 @@ export function DayNote({ date }: { date: string }) {
     el.style.height = `${el.scrollHeight}px`;
   }, [text]);
 
-  const flush = () => {
+  /** beim Tippen still speichern, beim Verlassen (`final`) mit Aktualisierung (z. B. Notiz-Markierung im Wochenstreifen) */
+  const flush = (final: boolean) => {
     window.clearTimeout(timer.current);
     timer.current = undefined;
     const v = ref.current?.value;
-    if (v !== undefined && v !== latest.current) {
-      latest.current = v;
-      attempt(() => api.setDayNoteText(date, v));
-    }
+    const changed = v !== undefined && v !== latest.current ? v : null;
+    if (changed !== null) latest.current = changed;
+    save(changed, final);
   };
   // Beim Tageswechsel/Verlassen nichts verlieren
-  useEffect(() => () => flush(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => flush(true), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setMood = (v: number) => attempt(() => api.setDayMood(date, mood === v ? null : v));
 
@@ -101,9 +102,9 @@ export function DayNote({ date }: { date: string }) {
         onChange={(e) => {
           setText(e.target.value);
           window.clearTimeout(timer.current);
-          timer.current = window.setTimeout(flush, 700);
+          timer.current = window.setTimeout(() => flush(false), 700);
         }}
-        onBlur={flush}
+        onBlur={() => flush(true)}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === "Escape") ref.current?.blur();

@@ -7,6 +7,7 @@
  */
 import { addDays, diffDays, formatShort, fromIso, monthName, weekdayName } from "./dates";
 import type { Category, FactPostponed, FactTask, InsightData, Template } from "./types";
+import { capacityFor, doneMinutesByDay, overCapacity, plannedMinutesByDay, recurringTasks } from "./analyses";
 import { MIN_SESSION_SEC, dailyTimes, estimateRows, weekCompare, workByDay, workByTask, type EstimateRow } from "./workStats";
 
 export type InsightTopic =
@@ -61,7 +62,11 @@ const clock = (minutes: number) => {
   const m = Math.round(minutes) % 1440;
   return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
 };
-const hours = (min: number) => (min < 60 ? `${Math.round(min)} Minuten` : `${num(min / 60)} Stunden`);
+const hours = (min: number) => {
+  if (min < 60) return `${Math.round(min)} Minuten`;
+  const h = num(min / 60);
+  return h === "1" ? "1 Stunde" : `${h} Stunden`;
+};
 const dayLabel = (iso: string) => `${weekdayName(iso)}, ${formatShort(iso).split(" ")[1]}`;
 const plural = (n: number, one: string, many: string) => `${int(n)} ${n === 1 ? one : many}`;
 
@@ -109,7 +114,10 @@ interface Ctx {
   estimates: EstimateRow[];
 }
 
-function context(data: InsightData, categories: Category[], templates: Template[]): Ctx {
+function context(full: InsightData, categories: Category[], templates: Template[]): Ctx {
+  // Verpasste Dailys mit gemessener Zeit stehen schon in `missed` – als Aufgabe
+  // zählen sie nicht noch einmal (ihre Zeit bleibt über `full.work` erhalten).
+  const data = { ...full, tasks: full.tasks.filter((t) => !t.missed) };
   const today = data.today;
   const dates = data.tasks.map((t) => t.date).filter((d): d is string => !!d && d < today);
   const start = [data.firstUse, ...dates, ...data.missed.map((m) => m.date)].sort()[0] ?? today;
@@ -117,7 +125,7 @@ function context(data: InsightData, categories: Category[], templates: Template[
   const pseudo: PTask[] = postponed.map((p) => ({
     id: p.taskId, date: p.from, daily: false, done: false, doneAt: null, skipped: false, skippedAt: null, skipReason: null,
     created: p.created, difficulty: p.difficulty, duration: p.duration, categoryId: p.categoryId, templateId: null,
-    title: p.title, subtasks: 0, subtasksDone: 0, notes: false, postponed: true,
+    title: p.title, subtasks: 0, subtasksDone: 0, notes: false, missed: false, postponed: true,
   }));
   const planned: PTask[] = [...data.tasks, ...pseudo];
   const closedDays = new Map<string, Planned[]>();
@@ -146,10 +154,10 @@ function context(data: InsightData, categories: Category[], templates: Template[
   return {
     today, firstUse: data.firstUse, start, tasks: data.tasks, planned, postponed, moods, closedDays, calendar, done, timed,
     categories, templates, missedByTpl,
-    data: { ...data, work: data.work ?? [] },
-    workDay: workByDay(data.work ?? []),
-    workTask: workByTask(data.work ?? []),
-    estimates: estimateRows({ ...data, work: data.work ?? [] }, "0000-01-01", today),
+    data: { ...full, work: full.work ?? [] },
+    workDay: workByDay(full.work ?? []),
+    workTask: workByTask(full.work ?? []),
+    estimates: estimateRows({ ...full, work: full.work ?? [] }, "0000-01-01", today),
   };
 }
 
@@ -1573,6 +1581,93 @@ const workWeekday: Rule = (c) => {
   return { id: "zeit.wochentag", topic: "zeit", title: `${WD_PL[max][0].toUpperCase() + WD_PL[max].slice(1)} arbeitest du am meisten`, text: `Im Schnitt ${minutes(avg[max])} – ${pct(diff)} mehr als an einem durchschnittlichen Tag.`, weight: clamp(0.3 + diff / 2) };
 };
 
+// ---------------------------------------------------------------------------
+// Wiederkehrende Aufgaben, Kapazität, Zufluss
+// ---------------------------------------------------------------------------
+
+const dayCount = (n: number) => (n === 1 ? "jeden Tag" : `etwa alle ${num(n)} Tage`);
+
+const recurringRhythm: Rule = (c) => {
+  const rec = recurringTasks(c.data).filter((r) => r.gap >= 1);
+  const due = rec.filter((r) => r.due).sort((a, b) => b.count - a.count)[0];
+  if (due)
+    return {
+      id: "wiederkehrend.rhythmus",
+      topic: "gewohnheiten",
+      title: `${due.title} ist wieder dran`,
+      text: `${q(due.title)} machst du ${dayCount(due.gap)} – zuletzt vor ${plural(due.daysSince, "Tag", "Tagen")}. Vielleicht passt es heute oder morgen?`,
+      weight: clamp(0.45 + due.daysSince / due.gap / 10),
+    };
+  const top = rec.find((r) => r.count >= 5);
+  if (!top) return null;
+  return {
+    id: "wiederkehrend.rhythmus",
+    topic: "gewohnheiten",
+    title: `${top.title}: ${dayCount(top.gap)}`,
+    text: `${q(top.title)} hast du schon ${top.count}-mal erledigt – typischerweise ${dayCount(top.gap)}.`,
+    weight: 0.35,
+  };
+};
+
+const recurringDuration: Rule = (c) => {
+  const rows = recurringTasks(c.data)
+    .filter((r) => r.estimateMin && r.measuredMin && r.measuredN >= 3)
+    .map((r) => ({ r, f: r.measuredMin! / r.estimateMin! }))
+    .filter((x) => Math.abs(x.f - 1) >= 0.2)
+    .sort((a, b) => Math.abs(b.f - 1) - Math.abs(a.f - 1));
+  if (!rows.length) return null;
+  const { r, f } = rows[0];
+  const m = minutes(r.measuredMin! * 60);
+  const e = minutes(r.estimateMin! * 60);
+  return {
+    id: "wiederkehrend.dauer",
+    topic: "zeit",
+    title: `${r.title} dauert gemessen ${m} statt ${e}`,
+    text: `Über ${r.measuredN} Messungen brauchst du für ${q(r.title)} typischerweise ${m} – geschätzt sind meist ${e}. ${f > 1 ? "Etwas mehr einzuplanen" : "Eine kürzere Schätzung"} macht deine Tage realistischer.`,
+    weight: clamp(0.4 + Math.abs(f - 1) / 2),
+  };
+};
+
+const dailyCapacity: Rule = (c) => {
+  const doneMin = doneMinutesByDay(c.data);
+  const past = [...doneMin].filter(([d, m]) => d < c.today && m > 0);
+  if (past.length < 10) return null;
+  const overall = median(past.map(([, m]) => m));
+  const byWd = Array.from({ length: 7 }, (_, i) => past.filter(([d]) => wdIndex(d) === i).map(([, m]) => m));
+  const med = byWd.map((xs) => (xs.length >= 3 ? median(xs) : NaN));
+  const valid = med.map((m, i) => ({ m, i })).filter((x) => Number.isFinite(x.m));
+  const hi = valid.sort((a, b) => b.m - a.m)[0];
+  const planned = plannedMinutesByDay(c.data);
+  const days = [...planned].filter(([d]) => d < c.today);
+  const over = days.filter(([d, p]) => overCapacity(p, capacityFor(doneMin, d, d))).length;
+  const extra = hi && hi.m >= overall * 1.25 ? `, ${WD_PL[hi.i]} am meisten (≈ ${hours(hi.m)})` : "";
+  return {
+    id: "planung.kapazitaet",
+    topic: "planung",
+    title: `Deine Tageskapazität: ≈ ${hours(overall)}`,
+    text: `An Tagen, an denen du etwas erledigst, schaffst du typischerweise Aufgaben mit zusammen ≈ ${hours(overall)} geschätzter Dauer${extra}.${
+      days.length >= 10 && over ? ` An ${pct(over / days.length)} deiner Tage hattest du deutlich mehr eingeplant.` : ""
+    }`,
+    weight: clamp(0.35 + (days.length ? over / days.length : 0)),
+  };
+};
+
+const inflowBalance: Rule = (c) => {
+  const from = addDays(c.today, -29);
+  const own = c.tasks.filter((t) => !t.daily);
+  const created = own.filter((t) => t.created >= from && t.created <= c.today).length;
+  const done = own.filter((t) => {
+    const d = t.done ? (t.date ?? t.doneAt?.slice(0, 10)) : null;
+    return d && d >= from && d <= c.today;
+  }).length;
+  if (created + done < 15) return null;
+  if (created > done * 1.25 && created - done >= 5)
+    return { id: "planung.zufluss", topic: "planung", title: "Deine Liste wächst", text: `In den letzten 30 Tagen hast du ${plural(created, "Aufgabe", "Aufgaben")} angelegt und ${int(done)} erledigt. Ist wirklich alles davon nötig?`, weight: clamp(0.4 + (created / Math.max(1, done) - 1) / 2) };
+  if (done > created * 1.1)
+    return { id: "planung.zufluss", topic: "planung", title: "Du arbeitest deine Liste ab", text: `In den letzten 30 Tagen hast du ${int(done)} Aufgaben erledigt und nur ${int(created)} neue angelegt.`, weight: 0.45 };
+  return { id: "planung.zufluss", topic: "planung", title: "Zufluss und Erledigtes im Gleichgewicht", text: `In den letzten 30 Tagen hast du ${int(created)} Aufgaben angelegt und ${int(done)} erledigt – deine Liste bleibt stabil.`, weight: 0.3 };
+};
+
 const RULES: Rule[] = [
   busiestWeekday, weekdayRate, chronotype, peakHour, dayStart, dayEnd, weekendVsWeekday, lunchDip, nightOwl, mondayFriday,
   sweetSpot, overloadMinutes, planningHorizon, aheadVsSpontaneous, plannedPerDay, estimates,
@@ -1588,6 +1683,7 @@ const RULES: Rule[] = [
   moodQuote, moodWeekday, moodLoad, moodRoutine, moodTrend, moodBounce, moodOverall,
   workFactor, workFactorDifficulty, workFactorCategory, workShortVsLong, workPeak, workSessions, workInterrupt,
   workFollowThrough, workWeek, workMood, workOverplan, workRoutineTrend, workWeekday,
+  recurringRhythm, recurringDuration, dailyCapacity, inflowBalance,
 ];
 
 /** Alle Erkenntnisse, die sich aus den vorhandenen Daten ableiten lassen. */

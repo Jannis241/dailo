@@ -101,7 +101,7 @@ function TemplateItem({
       title: "Daily Aufgabe löschen?",
       message: (
         <>
-          „{template.title}“ wird ab morgen nicht mehr erstellt. Bereits erstellte Aufgaben – auch die von heute – bleiben erhalten.
+          „{template.title}“ wird ab morgen nicht mehr erstellt. Bereits erstellte Aufgaben – auch die von heute – und ihre Statistik bleiben erhalten.
           <br />
           Wenn du sie nur pausieren möchtest, kannst du sie stattdessen deaktivieren.
         </>
@@ -200,7 +200,7 @@ function TemplateItem({
                 className="overflow-hidden"
               >
                 <div className="space-y-4 border-t border-line px-4 pb-4 pt-3.5 pl-[54px]">
-                  <NotesField value={template.notes} onSave={(n) => attempt(() => api.updateTemplateNotes(template.id, n))} />
+                  <NotesField value={template.notes} onSave={(n) => api.updateTemplateNotes(template.id, n)} />
                   <section>
                     <SectionLabel>Unteraufgaben (werden jeden Tag mit erstellt)</SectionLabel>
                     <div className="-ml-6">

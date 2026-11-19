@@ -8,7 +8,7 @@ use crate::error::{AppError, AppResult};
 use rusqlite::Connection;
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i32 = 5;
+pub const SCHEMA_VERSION: i32 = 6;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE categories (
@@ -140,6 +140,19 @@ CREATE TABLE work_sessions (
 CREATE INDEX idx_work_sessions_task ON work_sessions(task_id);
 "#;
 
+/// Version 6:
+/// * Verpasste Daily Aufgaben mit gemessener Zeit werden nicht mehr gelöscht,
+///   sondern nur ausgeblendet (`missed_at`) – so bleibt ihre Arbeitszeit erhalten.
+/// * Daily-Vorlagen werden nur noch als gelöscht markiert, damit ihre Statistik
+///   (Quote, Serien) erhalten bleibt.
+/// * Teilindizes für offene Aufgaben und die Aufgabe in Arbeit (schnellere Listen).
+const MIGRATION_V6: &str = r#"
+ALTER TABLE tasks ADD COLUMN missed_at TEXT;
+ALTER TABLE daily_templates ADD COLUMN deleted_at TEXT;
+CREATE INDEX idx_tasks_open ON tasks(date) WHERE done = 0 AND skipped_at IS NULL AND deleted_at IS NULL;
+CREATE INDEX idx_tasks_in_progress ON tasks(in_progress_at) WHERE in_progress_at IS NOT NULL;
+"#;
+
 const MIGRATION_V4: &str = r#"
 CREATE TABLE postponements (
     id         INTEGER PRIMARY KEY,
@@ -187,6 +200,8 @@ pub fn configure(conn: &Connection) -> AppResult<()> {
          PRAGMA secure_delete = ON;
          PRAGMA busy_timeout = 5000;",
     )?;
+    // Häufige Abfragen (Listen, Zähler) werden nur einmal übersetzt und wiederverwendet
+    conn.set_prepared_statement_cache_capacity(64);
     Ok(())
 }
 
@@ -223,7 +238,12 @@ pub fn migrate(conn: &mut Connection) -> AppResult<()> {
     if version < 5 {
         tx.execute_batch(MIGRATION_V5)?;
     }
-    // Künftige Migrationen:  if version < 6 { tx.execute_batch(MIGRATION_V6)?; }
+    if version < 6 {
+        tx.execute_batch(MIGRATION_V6)?;
+        // früher gelöschte Vorlagen: Verlauf über den Namen wieder zuordnen
+        crate::repo::recover_orphan_dailies(&tx)?;
+    }
+    // Künftige Migrationen:  if version < 7 { tx.execute_batch(MIGRATION_V7)?; }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
     Ok(())

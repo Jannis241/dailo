@@ -42,9 +42,23 @@ export interface Task {
   runningSince: string | null;
   /** gearbeitete Sekunden ohne die laufende Sitzung */
   workedSec: number;
+  /** Daily Aufgabe, deren Vorlage gelöscht wurde */
+  templateDeleted: boolean;
 }
 
 export type SkipReason = "time" | "obsolete" | "motivation" | "other";
+
+/** Werte einer früheren gleichnamigen Aufgabe – zum Übernehmen beim Anlegen. */
+export interface TaskPreset {
+  title: string;
+  categoryId: number | null;
+  difficulty: number | null;
+  durationMin: number | null;
+  /** Tag der Quell-Aufgabe (allgemeine Aufgaben: Tag des Anlegens) */
+  date: string | null;
+  /** wie oft es Aufgaben mit diesem Titel gibt */
+  uses: number;
+}
 
 export interface TemplateSubtask {
   id: number;
@@ -63,6 +77,8 @@ export interface Template {
   subtasks: TemplateSubtask[];
   difficulty: number | null;
   durationMin: number | null;
+  /** gelöscht – nur noch in Statistik und Erkenntnissen */
+  deleted: boolean;
 }
 
 export interface DaySummary {
@@ -147,6 +163,8 @@ export interface TemplateStat {
   templateId: number;
   title: string;
   active: boolean;
+  /** gelöscht – der Verlauf bleibt in der Statistik */
+  deleted: boolean;
   done: number;
   missed: number;
   /** bewusst ausgelassen (im Gegensatz zu verpasst) */
@@ -206,6 +224,13 @@ export interface FactTask {
   subtasks: number;
   subtasksDone: number;
   notes: boolean;
+  /** verpasste Daily mit gemessener Zeit (ausgeblendet, zählt als verpasst) */
+  missed: boolean;
+}
+
+export interface DayMinutes {
+  date: string;
+  minutes: number;
 }
 
 export interface InsightData {

@@ -11,7 +11,7 @@ import { formatClock, formatWorked, liveSeconds, useNow } from "../lib/work";
 import { api } from "../lib/api";
 import { addDays, formatRelative, formatShort } from "../lib/dates";
 import { SKIP_REASONS, canSkip, reasonLabel } from "../lib/skip";
-import { attempt, useStore } from "../lib/store";
+import { attempt, useStore, useTextSaver } from "../lib/store";
 import type { SkipReason, Task } from "../lib/types";
 import { CategoryChips, CategoryLabel } from "./CategoryPicker";
 import { Checkbox } from "./Checkbox";
@@ -26,7 +26,7 @@ export type TaskContext = "day" | "general" | "overdue";
 /** Zeit, in der man den Haken sieht, bevor die Aufgabe zu „Erledigt“ wandert. */
 const DONE_DELAY = 420;
 
-export function SortableTaskItem({ task, context }: { task: Task; context: TaskContext }) {
+export function SortableTaskItem({ task, context, group }: { task: Task; context: TaskContext; group?: Task[] }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: task.id,
     data: { task },
@@ -37,7 +37,7 @@ export function SortableTaskItem({ task, context }: { task: Task; context: TaskC
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={isDragging ? "relative z-10 opacity-40" : "relative"}
     >
-      <TaskItem task={task} context={context} dragProps={{ ...attributes, ...listeners }} />
+      <TaskItem task={task} context={context} group={group} dragProps={{ ...attributes, ...listeners }} />
     </div>
   );
 }
@@ -46,12 +46,31 @@ interface Props {
   task: Task;
   context: TaskContext;
   dragProps?: HTMLAttributes<HTMLElement>;
+  /** Liste, in der die Aufgabe steht – für ⇧-Klick (Bereich auswählen) */
+  group?: Task[];
 }
 
-export const TaskItem = memo(function TaskItem({ task, context, dragProps }: Props) {
+export const TaskItem = memo(function TaskItem({ task, context, dragProps, group }: Props) {
   const categories = useStore((s) => s.categories);
   const today = useStore((s) => s.today);
   const [expanded, setExpanded] = useState(false);
+  const selected = useStore((s) => !!s.selection[task.id]);
+  const selecting = useStore((s) => s.selectionAnchor !== null);
+  // ausgewählte Aufgabe immer mit aktuellem Stand (für Aktionen und „Rückgängig“)
+  useEffect(() => {
+    if (selected) useStore.getState().refreshSelected(task);
+  }, [task, selected]);
+  /** ⌘-Klick: einzeln auswählen · ⇧-Klick: Bereich. Sonst: Auswahl aufheben, auf-/zuklappen. */
+  const onRowClick = (e: React.MouseEvent) => {
+    const s = useStore.getState();
+    if (e.metaKey || e.shiftKey) {
+      e.preventDefault();
+      s.toggleSelect(task, context, group ?? [task], e.shiftKey);
+      return;
+    }
+    if (selecting) s.clearSelection();
+    setExpanded((x) => !x);
+  };
   const [checked, setChecked] = useState(task.done);
   const timer = useRef<number | undefined>(undefined);
 
@@ -115,8 +134,11 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps }: Pro
         <div
           data-task-id={task.id}
           data-task-title={task.title}
-          className={`group/row relative rounded-xl border bg-surface transition-[border-color,box-shadow] duration-150 ${
-            working
+          data-selected={selected || undefined}
+          className={`group/row relative rounded-xl border bg-surface transition-[border-color,box-shadow,background-color] duration-150 ${
+            selected
+              ? "border-accent/60 bg-accent-softer ring-1 ring-accent/30"
+              : working
               ? "border-accent/45 shadow-pop ring-1 ring-accent/20"
               : expanded
                 ? "border-line-strong shadow-pop"
@@ -130,7 +152,10 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps }: Pro
             tabIndex={0}
             aria-expanded={expanded}
             aria-label={`Aufgabe „${task.title}“`}
-            onClick={() => setExpanded((e) => !e)}
+            aria-selected={selecting ? selected : undefined}
+            onClick={onRowClick}
+            // ⇧-Klick soll keinen Text markieren
+            onMouseDown={(e) => e.shiftKey && e.preventDefault()}
             onKeyDown={(e) => {
               if (e.target !== e.currentTarget) return;
               if (e.key === "Enter") {
@@ -219,7 +244,7 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps }: Pro
             </div>
 
             <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
-              {context === "overdue" && (
+              {context === "overdue" && task.kind !== "daily" && (
                 <button
                   type="button"
                   onClick={() => moveTask(task, today)}
@@ -420,7 +445,7 @@ function TaskDetails({ task }: { task: Task }) {
       {task.skipped && <SkipReasonField task={task} />}
       <NotesField
         value={task.notes}
-        onSave={(notes) => attempt(() => api.updateTaskNotes(task.id, notes))}
+        onSave={(notes) => api.updateTaskNotes(task.id, notes)}
       />
       <section>
         <SectionLabel>Unteraufgaben</SectionLabel>
@@ -494,27 +519,28 @@ export function SectionLabel({ children }: { children: React.ReactNode }) {
 }
 
 /** Notizfeld – speichert automatisch während des Tippens. */
-export function NotesField({ value, onSave }: { value: string; onSave: (v: string) => void }) {
+export function NotesField({ value, onSave }: { value: string; onSave: (v: string) => Promise<unknown> }) {
   const [text, setText] = useState(value);
   const ref = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<number | undefined>(undefined);
   const latest = useRef(value);
+  const save = useTextSaver(onSave);
   useEffect(() => {
     if (document.activeElement !== ref.current) {
       setText(value);
       latest.current = value;
     }
   }, [value]);
-  const flush = () => {
+  /** beim Tippen still speichern, beim Verlassen (`final`) mit Aktualisierung aller Ansichten */
+  const flush = (final: boolean) => {
     window.clearTimeout(timer.current);
     timer.current = undefined;
-    if (ref.current && ref.current.value !== latest.current) {
-      latest.current = ref.current.value;
-      onSave(ref.current.value);
-    }
+    const changed = ref.current && ref.current.value !== latest.current ? ref.current.value : null;
+    if (changed !== null) latest.current = changed;
+    save(changed, final);
   };
   // Beim Zuklappen nichts verlieren
-  useEffect(() => () => flush(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => flush(true), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <textarea
@@ -526,9 +552,9 @@ export function NotesField({ value, onSave }: { value: string; onSave: (v: strin
       onChange={(e) => {
         setText(e.target.value);
         window.clearTimeout(timer.current);
-        timer.current = window.setTimeout(flush, 600);
+        timer.current = window.setTimeout(() => flush(false), 600);
       }}
-      onBlur={flush}
+      onBlur={() => flush(true)}
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.key === "Escape") ref.current?.blur();
@@ -652,7 +678,7 @@ function TaskMenu({ task, context, visible }: { task: Task; context: TaskContext
                   )}
                 </Fragment>
               ),
-              (skippable || (isDaily && task.templateId !== null)) && (
+              (skippable || (isDaily && task.templateId !== null && !task.templateDeleted)) && (
                 <Fragment key="more">
                   {skippable && (
                     <MenuItem
@@ -665,7 +691,7 @@ function TaskMenu({ task, context, visible }: { task: Task; context: TaskContext
                       Überspringen
                     </MenuItem>
                   )}
-                  {isDaily && task.templateId !== null && (
+                  {isDaily && task.templateId !== null && !task.templateDeleted && (
                     <MenuItem
                       icon={<Repeat size={15} />}
                       onClick={() => {

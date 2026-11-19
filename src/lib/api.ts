@@ -1,13 +1,31 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  BackupInfo, InsightData, Stats, Category, DataInfo, DaySummary, InitInfo, DayNote, Postponed, SkipReason, SortMode, Subtask, Task, Template, TemplateSubtask,
+  BackupInfo, DayMinutes, InsightData, Stats, Category, DataInfo, DaySummary, InitInfo, DayNote, Postponed, SkipReason, SortMode, Subtask, Task, TaskPreset, Template, TemplateSubtask,
 } from "./types";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 let mockCall: ((cmd: string, args: Record<string, unknown>) => Promise<unknown>) | null = null;
 
-async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+/** Lesende Befehle: gleichzeitige gleiche Anfragen (z. B. zwei Ansichten nach einer Änderung) teilen sich eine Antwort. */
+const READS = /^(list_|get_|day_summaries$|active_work$|open_counts$|task_presets$|done_minutes$)/;
+const inflight = new Map<string, Promise<unknown>>();
+
+function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  if (!READS.test(cmd)) {
+    // nach einer Änderung nie eine vorher gestartete Antwort wiederverwenden
+    inflight.clear();
+    return send<T>(cmd, args);
+  }
+  const key = cmd + JSON.stringify(args);
+  const running = inflight.get(key);
+  if (running) return running as Promise<T>;
+  const p = send<T>(cmd, args).finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+
+async function send<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
   if (isTauri) return invoke<T>(cmd, args);
   // Browser-Vorschau (Entwicklung/UI-Tests): In-Memory-Backend
   if (!mockCall) mockCall = (await import("./mock")).mockInvoke;
@@ -22,9 +40,17 @@ export const api = {
   listGeneral: () => call<Task[]>("list_general"),
   listOverdue: (today: string) => call<Task[]>("list_overdue", { today }),
   daySummaries: (from: string, to: string) => call<DaySummary[]>("day_summaries", { from, to }),
+  /** Zähler der Seitenleiste: offen heute / offene allgemeine Aufgaben */
+  openCounts: (today: string) => call<{ today: number; general: number }>("open_counts", { today }),
 
-  createTask: (title: string, date: string | null, categoryId: number | null) =>
-    call<Task>("create_task", { title, date, categoryId }),
+  createTask: (
+    title: string,
+    date: string | null,
+    categoryId: number | null,
+    effort: { difficulty: number | null; durationMin: number | null } = { difficulty: null, durationMin: null },
+  ) => call<Task>("create_task", { title, date, categoryId, difficulty: effort.difficulty, durationMin: effort.durationMin }),
+  /** Werte früherer Aufgaben je Titel (neueste zuerst) – für Vorschläge beim Anlegen */
+  taskPresets: () => call<TaskPreset[]>("task_presets"),
   updateTaskTitle: (id: number, title: string) => call<void>("update_task_title", { id, title }),
   updateTaskNotes: (id: number, notes: string) => call<void>("update_task_notes", { id, notes }),
   setTaskCategory: (id: number, categoryId: number | null) => call<void>("set_task_category", { id, categoryId }),
@@ -65,6 +91,8 @@ export const api = {
   reorderSubtasks: (taskId: number, ids: number[]) => call<void>("reorder_subtasks", { taskId, ids }),
 
   listTemplates: () => call<Template[]>("list_templates"),
+  /** auch gelöschte Vorlagen – für Statistik und Erkenntnisse */
+  listTemplateHistory: () => call<Template[]>("list_template_history"),
   createTemplate: (title: string, categoryId: number | null) => call<Template>("create_template", { title, categoryId }),
   updateTemplateTitle: (id: number, title: string) => call<void>("update_template_title", { id, title }),
   updateTemplateNotes: (id: number, notes: string) => call<void>("update_template_notes", { id, notes }),
@@ -94,6 +122,8 @@ export const api = {
 
   getStats: (from: string | null) => call<Stats>("get_stats", { from }),
   getInsightData: () => call<InsightData>("get_insight_data"),
+  /** geschätzte Minuten erledigter Aufgaben je Tag */
+  doneMinutes: (from: string, to: string) => call<DayMinutes[]>("done_minutes", { from, to }),
   retentionPreview: (days: number) => call<number>("retention_preview", { days }),
   setHistoryRetention: (value: string) => call<number>("set_history_retention", { value }),
   setBackupKeep: (value: string) => call<void>("set_backup_keep", { value }),

@@ -1,7 +1,7 @@
 /** Aufgaben-Aktionen mit Rückmeldung und „Rückgängig“. */
 import { api } from "./api";
 import { formatRelativeInline } from "./dates";
-import { attempt, mutate, useStore } from "./store";
+import { attempt, mutate, useStore, type Selected } from "./store";
 import { SKIP_REASONS } from "./skip";
 import type { Postponed, Task } from "./types";
 import { confirmDialog } from "../components/Dialog";
@@ -110,7 +110,8 @@ export async function startWork(task: Task) {
     if (!(await attempt(() => api.moveTask(task.id, t)))) return;
   }
   const started = await mutate(() => api.startWork(task.id));
-  if (started && task.date && task.date < t) {
+  // Daily Aufgaben bleiben an ihrem Tag (z. B. über Mitternacht in Arbeit)
+  if (started && task.kind !== "daily" && task.date && task.date < t) {
     toast({ message: `${quote(task.title)} ist jetzt auf heute (${formatRelativeInline(task.date, t)} zählt sie als verschoben)` });
   }
 }
@@ -125,15 +126,97 @@ export const stopWork = (task: Task) => attempt(() => api.stopWork(task.id));
 export async function completeToday(task: Task) {
   const done = await mutate(() => api.completeToday(task.id));
   if (!done) return;
+  // Daily Aufgaben (z. B. über Mitternacht in Arbeit) zählen an ihrem eigenen Tag
+  const daily = task.kind === "daily" && task.date !== null;
   toast({
-    message: `${quote(task.title)} heute erledigt`,
+    message: daily
+      ? `${quote(task.title)} erledigt – zählt für ${formatRelativeInline(task.date!, today())}`
+      : `${quote(task.title)} heute erledigt`,
     action: {
       label: "Rückgängig",
       run: () =>
         void mutate(async () => {
           await api.setTaskDone(task.id, false);
-          await undoMove(task);
+          if (!daily) await undoMove(task);
         }),
     },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Mehrere Aufgaben auf einmal (Mehrfachauswahl)
+// ---------------------------------------------------------------------------
+
+const count = (n: number) => (n === 1 ? "1 Aufgabe" : `${n} Aufgaben`);
+
+/** Abhaken – wie einzeln: aus „Offen von früheren Tagen“ und an zukünftigen Tagen zählt es heute. */
+export async function completeMany(items: Selected[]) {
+  const t = today();
+  const open = items.filter((i) => !i.task.done);
+  if (!open.length) return;
+  const viaToday = (i: Selected) => i.context === "overdue" || (i.task.date !== null && i.task.date > t);
+  const ok = await attempt(async () => {
+    for (const i of open) {
+      if (viaToday(i)) await api.completeToday(i.task.id);
+      else await api.setTaskDone(i.task.id, true);
+    }
+  });
+  if (!ok) return;
+  toast({
+    message: `${count(open.length)} erledigt`,
+    action: {
+      label: "Rückgängig",
+      run: () =>
+        void mutate(async () => {
+          for (const i of open) {
+            await api.setTaskDone(i.task.id, false);
+            if (viaToday(i) && i.task.kind !== "daily") await undoMove(i.task);
+            else if (i.task.skipped) await api.skipTasks([i.task.id], i.task.skipReason);
+          }
+        }),
+    },
+  });
+}
+
+/** Verschieben (Tagesaufgaben) bzw. als Kopie einplanen (allgemeine). Dailys und Übersprungenes bleiben. */
+export async function moveMany(items: Selected[], date: string | null) {
+  const tasks = items.map((i) => i.task).filter((x) => x.kind !== "daily" && !x.skipped);
+  const general = tasks.length > 0 && tasks.every((x) => x.date === null);
+  if (general) {
+    if (!date) return;
+    const copies: number[] = [];
+    const ok = await attempt(async () => {
+      for (const x of tasks) copies.push((await api.copyTaskToDay(x.id, date)).id);
+    });
+    if (!ok) return;
+    toast({
+      message: `${count(copies.length)} für ${formatRelativeInline(date, today())} eingeplant`,
+      action: { label: "Rückgängig", run: () => void mutate(async () => { for (const id of copies) await api.deleteTask(id); }) },
+    });
+    return;
+  }
+  const moving = tasks.filter((x) => x.date !== date);
+  if (!moving.length) {
+    if (items.some((i) => i.task.kind === "daily")) toast({ message: "Daily Aufgaben bleiben an ihrem Tag." });
+    return;
+  }
+  const ok = await attempt(async () => {
+    for (const x of moving) await api.moveTask(x.id, date);
+  });
+  if (!ok) return;
+  const kept = items.length - moving.length;
+  toast({
+    message: `${count(moving.length)} ${date ? `auf ${formatRelativeInline(date, today())}` : "in die allgemeinen Aufgaben"} verschoben${kept ? ` · ${kept} unverändert` : ""}`,
+    action: { label: "Rückgängig", run: () => void mutate(async () => { for (const x of moving) await undoMove(x); }) },
+  });
+}
+
+export async function deleteMany(items: Selected[]) {
+  const ids = items.map((i) => i.task.id);
+  if (!ids.length) return;
+  if (!(await attempt(async () => { for (const id of ids) await api.deleteTask(id); }))) return;
+  toast({
+    message: `${count(ids.length)} gelöscht`,
+    action: { label: "Rückgängig", run: () => void mutate(async () => { for (const id of ids) await api.restoreTask(id); }) },
   });
 }

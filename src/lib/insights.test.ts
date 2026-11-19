@@ -9,14 +9,14 @@ const cats: Category[] = [
   { id: 2, name: "Privat", color: "green", position: 1 },
 ];
 const tpls: Template[] = [
-  { id: 10, title: "Supplemente nehmen", notes: "", categoryId: null, active: true, position: 0, subtasks: [], difficulty: null, durationMin: null },
-  { id: 11, title: "Sport machen", notes: "", categoryId: null, active: true, position: 1, subtasks: [], difficulty: null, durationMin: null },
+  { id: 10, title: "Supplemente nehmen", notes: "", categoryId: null, active: true, position: 0, subtasks: [], difficulty: null, durationMin: null, deleted: false },
+  { id: 11, title: "Sport machen", notes: "", categoryId: null, active: true, position: 1, subtasks: [], difficulty: null, durationMin: null, deleted: false },
 ];
 
 let nextId = 1;
 const base = (p: Partial<FactTask>): FactTask => ({
   id: nextId++, date: null, daily: false, done: false, doneAt: null, skipped: false, skippedAt: null, skipReason: null, created: TODAY, difficulty: null, duration: null,
-  categoryId: null, templateId: null, title: "x", subtasks: 0, subtasksDone: 0, notes: false, ...p,
+  categoryId: null, templateId: null, title: "x", subtasks: 0, subtasksDone: 0, notes: false, missed: false, ...p,
 });
 
 /** 120 Tage mit eingebauten Mustern. */

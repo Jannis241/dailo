@@ -110,6 +110,12 @@ pub fn list_overdue(state: State<AppState>, today: String) -> AppResult<Vec<Task
     state.with(|c| repo::list_overdue(c, &today))
 }
 
+/// Zähler der Seitenleiste (offen heute / allgemein).
+#[tauri::command]
+pub fn open_counts(state: State<AppState>, today: String) -> AppResult<OpenCounts> {
+    state.with(|c| repo::open_counts(c, &today))
+}
+
 #[tauri::command]
 pub fn day_summaries(state: State<AppState>, from: String, to: String) -> AppResult<Vec<DaySummary>> {
     state.with(|c| repo::day_summaries(c, &from, &to))
@@ -121,8 +127,16 @@ pub fn create_task(
     title: String,
     date: Option<String>,
     category_id: Option<i64>,
+    difficulty: Option<i64>,
+    duration_min: Option<i64>,
 ) -> AppResult<Task> {
-    state.with(|c| repo::create_task(c, &title, date.as_deref(), category_id))
+    state.with(|c| repo::create_task_with(c, &title, date.as_deref(), category_id, difficulty, duration_min))
+}
+
+/// Werte früherer Aufgaben je Titel – für Vorschläge beim Anlegen.
+#[tauri::command]
+pub fn task_presets(state: State<AppState>) -> AppResult<Vec<TaskPreset>> {
+    state.with(|c| repo::task_presets(c))
 }
 
 #[tauri::command]
@@ -216,7 +230,12 @@ pub fn pause_work(state: State<AppState>, id: i64) -> AppResult<Task> {
 /// „Nicht mehr in Arbeit“: zurück in die offenen Aufgaben.
 #[tauri::command]
 pub fn stop_work(state: State<AppState>, id: i64) -> AppResult<()> {
-    state.with(|c| repo::stop_work(c, id))
+    let today = state.prepare_today()?;
+    state.with(|c| {
+        repo::stop_work(c, id)?;
+        // eine Daily von gestern, die nicht mehr in Arbeit ist, gilt als verpasst
+        repo::retire_past_dailies(c, &today)
+    })
 }
 
 #[tauri::command]
@@ -314,6 +333,12 @@ pub fn reorder_subtasks(state: State<AppState>, task_id: i64, ids: Vec<i64>) -> 
 #[tauri::command]
 pub fn list_templates(state: State<AppState>) -> AppResult<Vec<Template>> {
     state.with(|c| repo::list_templates(c))
+}
+
+/// Auch gelöschte Vorlagen – für Statistik und Erkenntnisse.
+#[tauri::command]
+pub fn list_template_history(state: State<AppState>) -> AppResult<Vec<Template>> {
+    state.with(|c| repo::list_template_history(c))
 }
 
 #[tauri::command]
@@ -428,6 +453,12 @@ pub fn set_setting(state: State<AppState>, key: String, value: String) -> AppRes
 pub fn get_stats(state: State<AppState>, from: Option<String>) -> AppResult<Stats> {
     let today = state.prepare_today()?;
     state.with(|c| repo::stats(c, &today, from.as_deref()))
+}
+
+/// Geschätzte Minuten erledigter Aufgaben je Tag.
+#[tauri::command]
+pub fn done_minutes(state: State<AppState>, from: String, to: String) -> AppResult<Vec<DayMinutes>> {
+    state.with(|c| repo::done_minutes(c, &from, &to))
 }
 
 #[tauri::command]

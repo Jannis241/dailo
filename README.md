@@ -36,8 +36,10 @@ Dailo ist eine bewusst einfache To-do-App: kein Kalender, keine Konten, keine Cl
 - **Notiz zum Tag** – ein Textfeld pro Tag zum Journaln oder als Erinnerung für einen zukünftigen Tag, dazu optional deine Stimmung mit einem Klick.
 - **Allgemeine Aufgaben** – alles ohne festen Tag. Zum Einplanen auf einen Tag ziehen (wird kopiert, das Original bleibt).
 - **Unteraufgaben, Notizen, Kategorien** mit dezenten Farben.
+- **Mehrfachauswahl** – mit ⌘-/⇧-Klick mehrere Aufgaben auf einmal abhaken, verschieben, überspringen oder löschen.
 - **Schwierigkeit (1–10) und geschätzte Dauer** – optional, mit Sortierung nach Dauer, Schwierigkeit oder Kategorie.
-- **Statistik** – Serien, Erfüllungsquote, Wochenvergleich, Arbeitszeit & Fokus-Sitzungen, Schätzung vs. Realität, Planung vs. Arbeit, Liegezeit, persönliche Rekorde, Übersprungenes & Verschobenes, Stimmung, Verlauf, Aktivitätskalender, Wochentage, Tageszeiten, Kategorien, Ausblick auf die nächsten 14 Tage.
+- **Wie früher übernehmen** – tippst du eine Aufgabe, die es schon gab (z. B. „Gym“), schlägt Dailo sie vor und übernimmt auf Wunsch Kategorie, Dauer und Schwierigkeit vom letzten Mal.
+- **Statistik** – Rückblick auf Woche/Monat, Serien, Erfüllungsquote, Wochenvergleich, wiederkehrende Aufgaben (Rhythmus & echte Dauer), Zufluss vs. Erledigt, Alter offener Aufgaben, Stimmungskalender, Arbeitszeit & Fokus-Sitzungen, Schätzung vs. Realität, Planung vs. Arbeit, Liegezeit, persönliche Rekorde, Übersprungenes & Verschobenes, Stimmung, Verlauf, Aktivitätskalender, Wochentage, Tageszeiten, Kategorien, Ausblick auf die nächsten 14 Tage.
 - **Erkenntnisse** – jeden Tag ein neuer *Fakt des Tages* über dich (z. B. dein Sweet Spot an Aufgaben pro Tag, was du am häufigsten aufschiebst, ob dir eine Routine gute Laune macht oder welche Aufgaben du beim Schätzen unterschätzt), dazu alle erkannten Muster auf einen Blick.
 - **Hell & Dunkel** (oder automatisch), sechs Akzentfarben, Tastaturkürzel.
 - **Automatische tägliche Sicherungen**, Export und Wiederherstellung.

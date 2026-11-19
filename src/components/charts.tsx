@@ -7,6 +7,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { formatShort, weekdayShort } from "../lib/dates";
 import type { HeatCell } from "../lib/stats";
+import type { MoodCell } from "../lib/analyses";
+import { MOODS } from "../lib/mood";
 
 /** Feste Reihenfolge beim Stapeln: erledigt · übersprungen · offen geblieben. */
 export const CHART = {
@@ -80,10 +82,12 @@ interface ColumnChartProps {
   format?: (v: number) => string;
   /** Spalte, die hervorgehoben wird (z. B. heute) */
   highlight?: string;
+  /** Reihen nebeneinander statt gestapelt (zum Vergleichen zweier Größen) */
+  grouped?: boolean;
 }
 
-/** Gestapeltes Säulendiagramm (oder einfaches, bei einer Reihe). */
-export function ColumnChart({ columns, series, height = 180, ariaLabel, format = fmt, highlight }: ColumnChartProps) {
+/** Gestapeltes Säulendiagramm (oder einfaches, bei einer Reihe; mit `grouped` nebeneinander). */
+export function ColumnChart({ columns, series, height = 180, ariaLabel, format = fmt, highlight, grouped = false }: ColumnChartProps) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const left = 30;
@@ -94,7 +98,10 @@ export function ColumnChart({ columns, series, height = 180, ariaLabel, format =
   const n = Math.max(1, columns.length);
   const slot = plotW / n;
   const barW = Math.max(3, Math.min(24, slot * 0.62));
-  const totals = columns.map((c) => c.values.reduce((a, b) => a + b, 0));
+  const totals = columns.map((c) => (grouped ? Math.max(0, ...c.values) : c.values.reduce((a, b) => a + b, 0)));
+  const k = series.length;
+  const groupW = Math.max(3 * k + 2 * (k - 1), Math.min(12 * k + 2 * (k - 1), slot * 0.72));
+  const subW = (groupW - 2 * (k - 1)) / k;
   const max = niceMax(Math.max(0, ...totals));
   const y = (v: number) => top + plotH - (v / max) * plotH;
   const ticks = [0, max / 2, max];
@@ -130,7 +137,17 @@ export function ColumnChart({ columns, series, height = 180, ariaLabel, format =
                 {(hover === i || highlight === c.key) && (
                   <rect x={left + slot * i + 1} y={top - 6} width={slot - 2} height={plotH + 6} rx={6} fill="var(--surface-2)" />
                 )}
-                {segs.map(({ v, si, y0, y1 }) => {
+                {grouped &&
+                  c.values.map((v, si) =>
+                    v > 0 ? (
+                      <path
+                        key={si}
+                        d={topRounded(cx - groupW / 2 + si * (subW + 2), y(v), subW, Math.max(1, y(0) - y(v)), 4)}
+                        fill={series[si].color}
+                      />
+                    ) : null,
+                  )}
+                {!grouped && segs.map(({ v, si, y0, y1 }) => {
                   if (v <= 0) return null;
                   // 2 px Abstand zum darunterliegenden Teil
                   const gap = si > 0 && segs.slice(0, si).some((s) => s.v > 0) ? 2 : 0;
@@ -141,7 +158,7 @@ export function ColumnChart({ columns, series, height = 180, ariaLabel, format =
                     <rect key={si} x={x} y={y1} width={barW} height={h} fill={series[si].color} />
                   );
                 })}
-                {i === peak && totals[i] > 0 && hover === null && (
+                {!grouped && i === peak && totals[i] > 0 && hover === null && (
                   <text x={cx} y={y(totals[i]) - 6} textAnchor="middle" className="tabular fill-[var(--text-2)] text-[10.5px] font-medium">
                     {format(totals[i])}
                   </text>
@@ -206,10 +223,18 @@ function Tooltip({ x, y, containerWidth, children }: { x: number; y: number; con
   );
 }
 
-/** Aktivitätskalender (eine Farbe, hell → dunkel). */
-export function Heatmap({ weeks, today }: { weeks: HeatCell[][]; today: string }) {
+interface CalCell {
+  date: string;
+  future: boolean;
+  beforeStart: boolean;
+}
+
+/** Kalenderraster (Spalten = Wochen Mo–So) mit Tooltip – Grundlage beider Kalender. */
+function CalendarGrid<T extends CalCell>({
+  weeks, today, fill, describe, ariaLabel, legend,
+}: { weeks: T[][]; today: string; fill: (c: T) => string; describe: (c: T) => string; ariaLabel: string; legend: ReactNode }) {
   const [ref, width] = useWidth<HTMLDivElement>();
-  const [hover, setHover] = useState<HeatCell | null>(null);
+  const [hover, setHover] = useState<T | null>(null);
   const [pos, setPos] = useState({ x: 0, y: 0 });
   const left = 24;
   const top = 16;
@@ -219,13 +244,11 @@ export function Heatmap({ weeks, today }: { weeks: HeatCell[][]; today: string }
   const cols = Math.min(maxCols, Math.floor((width - left) / (cell + gap)));
   const shown = weeks.slice(maxCols - cols);
   const h = top + 7 * (cell + gap);
-  const fill = (c: HeatCell) =>
-    c.future || c.beforeStart ? "transparent" : c.level === 0 ? "var(--heat-0)" : `var(--heat-${c.level})`;
 
   return (
     <div ref={ref} className="relative w-full">
       {width > 0 && (
-        <svg width={width} height={h} role="img" aria-label="Erledigte Aufgaben pro Tag im letzten Jahr">
+        <svg width={width} height={h} role="img" aria-label={ariaLabel}>
           {["Mo", "Mi", "Fr"].map((d, i) => (
             <text key={d} x={0} y={top + (i * 2) * (cell + gap) + cell / 2} dy="0.32em" className="fill-[var(--text-3)] text-[10px]">
               {d}
@@ -249,7 +272,7 @@ export function Heatmap({ weeks, today }: { weeks: HeatCell[][]; today: string }
                     width={cell}
                     height={cell}
                     rx={2.5}
-                    fill={fill(c)}
+                    fill={c.future || c.beforeStart ? "transparent" : fill(c)}
                     stroke={c.date === today ? "var(--text-2)" : c.future || c.beforeStart ? "var(--line)" : "none"}
                     strokeWidth={c.date === today ? 1.5 : 1}
                     onMouseEnter={() => {
@@ -264,22 +287,113 @@ export function Heatmap({ weeks, today }: { weeks: HeatCell[][]; today: string }
           })}
         </svg>
       )}
-      <div className="mt-2 flex items-center justify-end gap-1.5 text-[11px] text-ink-3">
-        weniger
-        {[0, 1, 2, 3, 4].map((l) => (
-          <span key={l} className="size-[10px] rounded-[2.5px]" style={{ background: `var(--heat-${l})` }} />
-        ))}
-        mehr
-      </div>
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5 text-[11px] text-ink-3">{legend}</div>
       {hover && !hover.future && (
         <Tooltip x={pos.x} y={pos.y} containerWidth={width}>
           <div className="font-medium text-ink">
             {weekdayShort(hover.date)}, {formatShort(hover.date).split(" ")[1]}
             {hover.date.slice(0, 4)}
           </div>
-          <div className="text-ink-2">
-            {hover.beforeStart ? "vor deinem Start" : `${hover.done} ${hover.done === 1 ? "Aufgabe" : "Aufgaben"} erledigt`}
-          </div>
+          <div className="text-ink-2">{hover.beforeStart ? "vor deinem Start" : describe(hover)}</div>
+        </Tooltip>
+      )}
+    </div>
+  );
+}
+
+const Swatch = ({ color }: { color: string }) => <span className="size-[10px] rounded-[2.5px]" style={{ background: color }} />;
+
+/** Aktivitätskalender (eine Farbe, hell → dunkel). */
+export function Heatmap({ weeks, today }: { weeks: HeatCell[][]; today: string }) {
+  return (
+    <CalendarGrid
+      weeks={weeks}
+      today={today}
+      ariaLabel="Erledigte Aufgaben pro Tag im letzten Jahr"
+      fill={(c) => `var(--heat-${c.level})`}
+      describe={(c) => `${c.done} ${c.done === 1 ? "Aufgabe" : "Aufgaben"} erledigt`}
+      legend={
+        <>
+          weniger
+          {[0, 1, 2, 3, 4].map((l) => (
+            <Swatch key={l} color={`var(--heat-${l})`} />
+          ))}
+          mehr
+        </>
+      }
+    />
+  );
+}
+
+/** Stimmungskalender (zweipolig: schlecht warm, gut kühl, „okay“ grau). */
+export function MoodCalendar({ weeks, today }: { weeks: MoodCell[][]; today: string }) {
+  return (
+    <CalendarGrid
+      weeks={weeks}
+      today={today}
+      ariaLabel="Stimmung pro Tag im letzten Jahr"
+      fill={(c) => (c.mood ? `var(--mood-${c.mood})` : "var(--heat-0)")}
+      describe={(c) => {
+        const m = MOODS.find((x) => x.value === c.mood);
+        return m ? `${m.emoji} ${m.label}` : "keine Angabe";
+      }}
+      legend={
+        <>
+          <Swatch color="var(--heat-0)" />
+          <span className="mr-2">keine Angabe</span>
+          {MOODS.map((m) => (
+            <span key={m.value} className="inline-flex items-center gap-1" title={m.label}>
+              <Swatch color={`var(--mood-${m.value})`} />
+              <span aria-label={m.label}>{m.emoji}</span>
+            </span>
+          ))}
+        </>
+      }
+    />
+  );
+}
+
+/** Kleine Verlaufslinie (z. B. offene allgemeine Aufgaben) – Tooltip bei Hover. */
+export function Sparkline({ points, ariaLabel, height = 40 }: { points: { label: string; value: number }[]; ariaLabel: string; height?: number }) {
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const [hover, setHover] = useState<number | null>(null);
+  const max = Math.max(1, ...points.map((p) => p.value));
+  const pad = 4;
+  const x = (i: number) => pad + (points.length > 1 ? (i / (points.length - 1)) * (width - 2 * pad) : (width - 2 * pad) / 2);
+  const y = (v: number) => pad + (1 - v / max) * (height - 2 * pad);
+  const last = points.length - 1;
+  return (
+    <div
+      ref={ref}
+      className="relative w-full"
+      style={{ height }}
+      onMouseMove={(e) => {
+        if (!points.length || !width) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        const i = Math.round(((e.clientX - r.left - pad) / Math.max(1, width - 2 * pad)) * last);
+        setHover(Math.max(0, Math.min(last, i)));
+      }}
+      onMouseLeave={() => setHover(null)}
+    >
+      {width > 0 && points.length > 0 && (
+        <svg width={width} height={height} role="img" aria-label={ariaLabel} className="overflow-visible">
+          <line x1={pad} x2={width - pad} y1={y(0)} y2={y(0)} stroke="var(--line-strong)" strokeWidth={1} shapeRendering="crispEdges" />
+          <polyline
+            points={points.map((p, i) => `${x(i)},${y(p.value)}`).join(" ")}
+            fill="none"
+            stroke={CHART.done}
+            strokeWidth={2}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+          {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={pad} y2={height - pad} stroke="var(--line-strong)" strokeWidth={1} />}
+          <circle cx={x(hover ?? last)} cy={y(points[hover ?? last].value)} r={4} fill={CHART.done} stroke="var(--surface)" strokeWidth={2} />
+        </svg>
+      )}
+      {hover !== null && points[hover] && (
+        <Tooltip x={x(hover)} y={y(points[hover].value)} containerWidth={width}>
+          <div className="font-medium text-ink">{points[hover].label}</div>
+          <div className="tabular text-ink-2">{points[hover].value} offen</div>
         </Tooltip>
       )}
     </div>

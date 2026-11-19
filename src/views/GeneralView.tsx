@@ -42,7 +42,8 @@ export function GeneralView() {
         </div>
         <AddTaskInput
           placeholder="Neue allgemeine Aufgabe"
-          onSubmit={(title, cat) => attempt(() => api.createTask(title, null, cat))}
+          onSubmit={(title, cat, effort) => attempt(() => api.createTask(title, null, cat, effort))}
+          suggest
         />
         {tasks && (
           <TaskList

@@ -253,6 +253,48 @@ try {
   await wait(250);
   check(await main.getByRole("heading", { name: /Freitag, 20\. November/ }).isVisible(), "Pfeiltaste wechselt den Tag");
 
+  // Werte einer früheren gleichnamigen Aufgabe übernehmen
+  {
+    const input = main.getByPlaceholder("Neue Aufgabe für diesen Tag");
+    const list = main.getByTestId("task-suggestions");
+    await input.fill("xyz");
+    await wait(150);
+    check(!(await list.count()), "Keine Vorschläge ohne passende frühere Aufgabe");
+    await input.fill("mathe");
+    await wait(200);
+    const option = list.locator('[data-preset-title="Mathe lernen"]');
+    check(await option.isVisible(), "Frühere Aufgabe „Mathe lernen“ wird beim Tippen vorgeschlagen");
+    check(await option.getByText("45 min").isVisible(), "Vorschlag zeigt die frühere Dauer");
+    await shot("03b-vorschlag-light");
+    await input.press("Escape");
+    await wait(150);
+    check(!(await list.count()) && (await input.inputValue()) === "mathe", "Esc schließt nur die Vorschläge");
+    await input.fill("Mathe");
+    await wait(150);
+    await input.press("ArrowDown");
+    await input.press("Enter");
+    await wait(300);
+    const copy = row("Mathe lernen");
+    check(await copy.isVisible(), "Übernommener Vorschlag legt „Mathe lernen“ an");
+    check(await copy.getByText("45 min").isVisible(), "Dauer übernommen");
+    check(await copy.getByTitle(/Schwierigkeit 7 von 10/).isVisible(), "Schwierigkeit übernommen");
+    check(await copy.getByText("Schule").isVisible(), "Kategorie übernommen");
+    check((await input.inputValue()) === "" && !(await list.count()), "Eingabe danach leer, Vorschläge zu");
+    await input.fill("Mathe lernen");
+    await input.press("Enter");
+    await wait(300);
+    const plain = main.locator('[data-task-title="Mathe lernen"]');
+    check((await plain.count()) === 2 && !(await plain.nth(1).getByText("45 min").count()), "Enter ohne Auswahl legt die Aufgabe ohne Werte an");
+    // aufräumen, damit spätere Prüfungen unverändert bleiben
+    for (let i = 0; i < 2; i++) {
+      await main.locator('[data-task-title="Mathe lernen"]').first().hover();
+      await main.locator('[data-task-title="Mathe lernen"]').first().getByRole("button", { name: "Aktionen" }).click();
+      await page.getByRole("button", { name: "Löschen" }).click();
+      await wait(300);
+    }
+    check(!(await main.locator('[data-task-title="Mathe lernen"]').count()), "Testaufgaben wieder gelöscht");
+  }
+
   console.log("Allgemeine Aufgaben");
   await nav("Allgemein").click();
   await wait(250);
@@ -558,6 +600,96 @@ try {
   await page.getByRole("dialog").getByRole("button", { name: "Nicht mehr in Arbeit" }).click();
   await wait(300);
 
+  console.log("Mehrfachauswahl");
+  {
+    await nav("Heute").click();
+    await wait(300);
+    for (const t of ["Multi A", "Multi B", "Multi C"]) await addTask("Neue Aufgabe für heute", t);
+    const bar = page.locator("[data-selection-bar]");
+    const sel = () => main.locator("[data-selected]").count();
+    await row("Multi A").getByText("Multi A", { exact: true }).click({ modifiers: ["Meta"] });
+    await row("Multi C").getByText("Multi C", { exact: true }).click({ modifiers: ["Shift"] });
+    await wait(250);
+    check((await sel()) === 3, "⌘-Klick + ⇧-Klick wählt einen Bereich aus");
+    check(await bar.getByText("3 ausgewählt").isVisible(), "Leiste zeigt die Anzahl");
+    check(!(await row("Multi A").getByLabel("Titel").count()), "⌘-Klick klappt die Aufgabe nicht auf");
+    await shot("18c-mehrfachauswahl-dark");
+    await bar.getByRole("button", { name: /Verschieben/ }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Auf morgen" }).click();
+    await wait(400);
+    check(!(await row("Multi A").count()) && !(await row("Multi C").count()), "Alle ausgewählten auf morgen verschoben");
+    check(await page.locator("[aria-live]").getByText("3 Aufgaben auf morgen verschoben").isVisible(), "Meldung für alle zusammen");
+    check(!(await bar.count()), "Auswahl ist danach aufgehoben");
+    await page.locator("[aria-live]").getByRole("button", { name: "Rückgängig" }).last().click();
+    await wait(400);
+    check((await row("Multi B").count()) === 1 && (await row("Multi C").count()) === 1, "Rückgängig holt alle zurück");
+    await row("Multi A").getByText("Multi A", { exact: true }).click({ modifiers: ["Meta"] });
+    await row("Multi B").getByText("Multi B", { exact: true }).click({ modifiers: ["Meta"] });
+    await page.keyboard.press("Escape");
+    await wait(200);
+    check((await sel()) === 0 && !(await bar.count()), "Esc hebt die Auswahl auf");
+    await row("Multi A").getByText("Multi A", { exact: true }).click({ modifiers: ["Meta"] });
+    await row("Multi B").getByText("Multi B", { exact: true }).click({ modifiers: ["Meta"] });
+    await bar.getByRole("button", { name: "Löschen" }).click();
+    await wait(400);
+    check(!(await row("Multi A").count()) && !(await row("Multi B").count()), "Löschen entfernt beide");
+    await page.locator("[aria-live]").getByRole("button", { name: "Rückgängig" }).last().click();
+    await wait(400);
+    check((await row("Multi A").count()) === 1, "… und Rückgängig stellt sie wieder her");
+    for (const t of ["Multi A", "Multi B", "Multi C"]) await row(t).getByText(t, { exact: true }).click({ modifiers: ["Meta"] });
+    await bar.getByRole("button", { name: "Abhaken" }).click();
+    await wait(500);
+    check((await main.getByTestId("section-erledigt").locator('[data-task-title^="Multi"]').count()) === 3, "Abhaken erledigt alle ausgewählten");
+    await row("Multi A").first().getByText("Multi A", { exact: true }).click({ modifiers: ["Meta"] });
+    await main.getByRole("heading", { level: 1 }).click();
+    await wait(200);
+    check(!(await bar.count()), "Klick daneben hebt die Auswahl auf");
+  }
+
+  console.log("Kategorie fürs Eingabefeld bleibt");
+  {
+    await nav("Wochenübersicht").click();
+    await wait(300);
+    await main.getByRole("button", { name: "Kategorie für neue Aufgabe" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Sport" }).click();
+    await main.getByRole("button", { name: /^Sa 21\./ }).click();
+    await wait(300);
+    check(await main.getByRole("button", { name: "Kategorie für neue Aufgabe" }).getByText("Sport").isVisible(), "Kategorie bleibt beim Tageswechsel gewählt");
+    await nav("Allgemein").click();
+    await wait(300);
+    check(await main.getByRole("button", { name: "Kategorie für neue Aufgabe" }).getByText("Sport").isVisible(), "… und in anderen Ansichten");
+    await main.getByRole("button", { name: "Kategorie für neue Aufgabe" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Keine Kategorie" }).click();
+  }
+
+  console.log("Daily über Mitternacht in Arbeit");
+  {
+    await nav("Heute").click();
+    await wait(300);
+    await play("Lesen");
+    await page.evaluate(() => sessionStorage.setItem("fakeToday", "2026-11-20"));
+    await page.reload();
+    await page.getByRole("heading", { name: "20. November" }).waitFor();
+    await wait(700);
+    if (await page.getByRole("alertdialog").count()) await page.getByRole("alertdialog").getByRole("button", { name: "Stimmt so, weiterlaufen" }).click();
+    await wait(300);
+    check(await page.getByTestId("work-indicator").getByText("Lesen").isVisible(), "Daily bleibt über Mitternacht in Arbeit");
+    await main.getByText("Offen von früheren Tagen").click();
+    await wait(300);
+    const od = main.locator("section").filter({ hasText: "Offen von früheren Tagen" }).locator('[data-task-title="Lesen"]');
+    check(await od.isVisible(), "… und steht bei „Offen von früheren Tagen“");
+    check(!(await od.getByRole("button", { name: /Auf heute/ }).count()), "… ohne „Auf heute“ (bleibt an ihrem Tag)");
+    await od.getByRole("checkbox").click();
+    await wait(900);
+    check(await page.locator("[aria-live]").getByText(/„Lesen“ erledigt – zählt für gestern/).isVisible(), "Abhaken zählt für gestern");
+    await nav("Wochenübersicht").click();
+    await wait(300);
+    await page.locator("body").click({ position: { x: 600, y: 700 } });
+    await page.keyboard.press("ArrowLeft");
+    await wait(400);
+    check(await main.getByTestId("section-erledigt").locator('[data-task-title="Lesen"]').isVisible(), "… und steht am Donnerstag unter „Erledigt“");
+  }
+
   console.log("Schmales Fenster");
   await page.setViewportSize({ width: 780, height: 620 });
   await nav("Heute").click();
@@ -633,8 +765,20 @@ try {
   await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 0));
   await wait(200);
   await shot("20-stats-light");
-  for (const h of ["Verlauf", "Aktivitätskalender", "Wochentage", "Tageszeit", "Was auf dich zukommt", "Kategorien", "Übersprungen & verschoben", "Stimmung", "Daily Aufgaben"])
+  for (const h of ["Verlauf", "Aktivitätskalender", "Wochentage", "Tageszeit", "Was auf dich zukommt", "Kategorien", "Übersprungen & verschoben", "Stimmung", "Daily Aufgaben",
+    "Rückblick", "Zufluss & Erledigt", "Wiederkehrende Aufgaben", "Wie lange Offenes schon wartet"])
     check(await main.getByRole("heading", { name: h, exact: true }).isVisible(), `Statistik-Abschnitt „${h}“`);
+  check(await main.getByRole("img", { name: "Stimmung pro Tag im letzten Jahr" }).isVisible(), "Stimmungskalender");
+  check((await main.getByTestId("recurring-card").locator("[data-recurring-title]").count()) >= 3, "Wiederkehrende Aufgaben werden erkannt");
+  await main.getByTestId("review-card").getByRole("radio", { name: "Monat" }).click();
+  await wait(200);
+  check(await main.getByTestId("review-card").getByText(/Oktober 2026/).isVisible(), "Rückblick auf den letzten Monat");
+  await main.getByTestId("categories-card").getByRole("radio", { name: "Verlauf" }).click();
+  await wait(200);
+  check(await main.getByRole("img", { name: "Erledigte Aufgaben je Kategorie im Verlauf" }).isVisible(), "Kategorien im Verlauf");
+  await main.getByTestId("inflow-card").scrollIntoViewIfNeeded();
+  await shot("23b-stats-neu-light");
+  await main.getByTestId("categories-card").getByRole("radio", { name: "Summe" }).click();
   const streakVal = await main.getByText("Aktuelle Serie").first().locator("..").locator("span").first().textContent();
   check(Number(streakVal) >= 0, `Serie wird angezeigt (${streakVal})`);
   for (const r of ["7 Tage", "3 Monate", "1 Jahr", "Gesamt"]) {
@@ -651,6 +795,18 @@ try {
   await wait(200);
   check(await main.getByText(/Quote: \d+ %/).first().isVisible(), "Tooltip mit Quote beim Überfahren");
   await shot("24-stats-tooltip");
+
+  // Kapazität: deutlich mehr geplant als sonst → dezenter Hinweis in „Heute“
+  await nav("Heute").click();
+  await wait(300);
+  await addTask("Neue Aufgabe für heute", "Riesenprojekt");
+  await row("Riesenprojekt").getByText("Riesenprojekt", { exact: true }).click();
+  await wait(250);
+  await main.getByLabel("Eigene Dauer in Minuten").fill("600");
+  await main.getByLabel("Eigene Dauer in Minuten").press("Enter");
+  await wait(400);
+  check(await main.getByTestId("capacity-hint").isVisible(), "Hinweis „mehr als sonst“ bei deutlich zu viel geplant");
+  check(/meist ≈/.test(await main.getByTestId("capacity-hint").textContent()), "… mit typischer Tagesmenge");
 
   await nav("Einstellungen").click();
   await main.getByRole("radio", { name: "Dunkel" }).click();

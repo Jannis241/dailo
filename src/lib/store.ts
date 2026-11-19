@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { api, errorMessage } from "./api";
-import type { Accent, Category, SortMode, Theme } from "./types";
+import type { Accent, Category, SortMode, Task, Theme } from "./types";
+
+/** Wo eine ausgewählte Aufgabe angezeigt wurde (bestimmt z. B., ob Abhaken heute zählt). */
+export type SelectionContext = "day" | "general" | "overdue";
+export interface Selected {
+  task: Task;
+  context: SelectionContext;
+}
 
 export type View = "today" | "week" | "general" | "daily" | "stats" | "settings";
 
@@ -33,6 +40,20 @@ interface AppStore {
   toasts: Toast[];
   /** wird erhöht, um das Eingabefeld „Neue Aufgabe“ zu fokussieren (⌘N) */
   focusNewTask: number;
+  /** Kategorie für neue Aufgaben – gilt überall, bis sie geändert oder die App geschlossen wird */
+  newTaskCategory: number | null;
+  setNewTaskCategory: (id: number | null) => void;
+  /** Mehrfachauswahl (⌘-/⇧-Klick) */
+  selection: Record<number, Selected>;
+  selectionAnchor: number | null;
+  /**
+   * ⌘-Klick: einzeln an/aus. ⇧-Klick: alles zwischen der zuletzt angeklickten
+   * und dieser Aufgabe in derselben Liste (`group`).
+   */
+  toggleSelect: (task: Task, context: SelectionContext, group: Task[], range: boolean) => void;
+  /** aktuellen Stand einer ausgewählten Aufgabe übernehmen */
+  refreshSelected: (task: Task) => void;
+  clearSelection: () => void;
 
   init: () => Promise<void>;
   setView: (v: View) => void;
@@ -96,6 +117,26 @@ export const useStore = create<AppStore>((set, get) => ({
   setSettingLocal: (key, value) => set((s) => ({ settings: { ...s.settings, [key]: value } })),
   toasts: [],
   focusNewTask: 0,
+  newTaskCategory: null,
+  setNewTaskCategory: (newTaskCategory) => set({ newTaskCategory }),
+  selection: {},
+  selectionAnchor: null,
+  toggleSelect: (task, context, group, range) =>
+    set((s) => {
+      const selection = { ...s.selection };
+      const a = s.selectionAnchor === null ? -1 : group.findIndex((t) => t.id === s.selectionAnchor);
+      const b = group.findIndex((t) => t.id === task.id);
+      if (range && a >= 0 && b >= 0) {
+        for (const t of group.slice(Math.min(a, b), Math.max(a, b) + 1)) selection[t.id] = { task: t, context };
+        return { selection };
+      }
+      if (selection[task.id]) delete selection[task.id];
+      else selection[task.id] = { task, context };
+      return { selection, selectionAnchor: Object.keys(selection).length ? task.id : null };
+    }),
+  refreshSelected: (task) =>
+    set((s) => (s.selection[task.id] ? { selection: { ...s.selection, [task.id]: { ...s.selection[task.id], task } } } : {})),
+  clearSelection: () => set((s) => (s.selectionAnchor === null && !Object.keys(s.selection).length ? {} : { selection: {}, selectionAnchor: null })),
 
   init: async () => {
     try {
@@ -115,8 +156,9 @@ export const useStore = create<AppStore>((set, get) => ({
     }
   },
 
-  setView: (view) => set({ view }),
-  selectDate: (selectedDate) => set({ selectedDate }),
+  // Ansichts- oder Tageswechsel hebt die Auswahl auf
+  setView: (view) => set({ view, selection: {}, selectionAnchor: null }),
+  selectDate: (selectedDate) => set({ selectedDate, selection: {}, selectionAnchor: null }),
 
   refresh: () => {
     set((s) => ({ revision: s.revision + 1 }));
@@ -200,6 +242,34 @@ export async function mutate<T>(action: () => Promise<T>): Promise<T | undefined
     refresh();
     return undefined;
   }
+}
+
+/**
+ * Speichert Text während des Tippens, ohne alle Ansichten neu zu laden.
+ * `save(v, true)` (beim Verlassen des Feldes) speichert bzw. lädt danach einmal neu.
+ */
+export function useTextSaver(write: (v: string) => Promise<unknown>) {
+  const pending = useRef<Promise<unknown> | null>(null);
+  const dirty = useRef(false);
+  const writeRef = useRef(write);
+  writeRef.current = write;
+  return (value: string | null, final: boolean) => {
+    if (value !== null && !final) {
+      dirty.current = true;
+      pending.current = writeRef.current(value).catch((e) => {
+        useStore.getState().toast({ message: errorMessage(e), tone: "error" });
+      });
+      return;
+    }
+    if (value !== null) {
+      dirty.current = false;
+      attempt(() => writeRef.current(value));
+    } else if (final && dirty.current) {
+      dirty.current = false;
+      // erst die letzte stille Speicherung abwarten, dann einmal neu laden
+      void Promise.resolve(pending.current).then(() => useStore.getState().refresh());
+    }
+  };
 }
 
 /** Wie `mutate`, liefert aber nur, ob die Änderung geklappt hat. */

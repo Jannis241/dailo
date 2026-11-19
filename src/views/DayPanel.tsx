@@ -1,5 +1,7 @@
 import { CalendarCheck2, Coffee } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { capacityFor, overCapacity, type Capacity } from "../lib/analyses";
+import { addDays } from "../lib/dates";
 import { AddTaskInput } from "../components/AddTaskInput";
 import { DayNote } from "../components/DayNote";
 import { EmptyState } from "../components/Layout";
@@ -20,10 +22,13 @@ export function DayPanel({ date, header, between }: Props) {
   const today = useStore((s) => s.today);
   const tasks = useLive(() => api.listDay(date), [date]);
   const postponed = useLive(() => api.listPostponed(date), [date]);
-  const templates = useLive(() => api.listTemplates(), []);
   // Für zukünftige Tage: Vorschau der Daily Aufgaben, die dort automatisch entstehen
-  const previews = date > today ? (templates ?? []).filter((t) => t.active) : [];
+  const future = date > today;
+  const templates = useLive(() => (future ? api.listTemplates() : Promise.resolve([])), [future]);
+  const previews = future ? (templates ?? []).filter((t) => t.active) : [];
   const isPast = date < today;
+  const capacity = useCapacity(date === today ? today : null);
+  const plannedMin = (tasks ?? []).filter((t) => !t.skipped).reduce((s, t) => s + (t.durationMin ?? 0), 0);
 
   if (!tasks || !postponed) return <div className="min-h-[200px]" />;
 
@@ -33,7 +38,8 @@ export function DayPanel({ date, header, between }: Props) {
       {between}
       <AddTaskInput
         placeholder={date === today ? "Neue Aufgabe für heute" : "Neue Aufgabe für diesen Tag"}
-        onSubmit={(title, cat) => attempt(() => api.createTask(title, date, cat))}
+        onSubmit={(title, cat, effort) => attempt(() => api.createTask(title, date, cat, effort))}
+        suggest
       />
       <TaskList
         tasks={tasks}
@@ -41,6 +47,7 @@ export function DayPanel({ date, header, between }: Props) {
         previews={previews}
         postponed={postponed}
         doneKey="day"
+        capacity={overCapacity(plannedMin, capacity) ? { plannedMin, capacity: capacity! } : undefined}
         empty={
           isPast ? (
             <EmptyState icon={<Coffee size={20} />} title="Keine Aufgaben an diesem Tag" />
@@ -56,4 +63,25 @@ export function DayPanel({ date, header, between }: Props) {
       <DayNote key={date} date={date} />
     </div>
   );
+}
+
+/**
+ * Wie viel du an diesem Wochentag typischerweise schaffst (nur für heute).
+ * Einmal pro Tag geladen – vergangene Tage ändern sich kaum.
+ */
+function useCapacity(today: string | null): Capacity | null {
+  const [cap, setCap] = useState<Capacity | null>(null);
+  useEffect(() => {
+    setCap(null);
+    if (!today) return;
+    let alive = true;
+    api
+      .doneMinutes(addDays(today, -84), addDays(today, -1))
+      .then((rows) => alive && setCap(capacityFor(new Map(rows.map((r) => [r.date, r.minutes])), today, today)))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [today]);
+  return cap;
 }

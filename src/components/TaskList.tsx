@@ -1,6 +1,8 @@
 import { useDndMonitor } from "@dnd-kit/core";
 import { SortableContext, arrayMove, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { ArrowRight, ArrowUpDown, Check, ChevronDown, Inbox, Repeat, Timer, Undo2 } from "lucide-react";
+import { ArrowRight, ArrowUpDown, Check, ChevronDown, Gauge, Inbox, Repeat, Timer, Undo2 } from "lucide-react";
+import type { Capacity } from "../lib/analyses";
+import { weekdayName } from "../lib/dates";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
@@ -24,13 +26,15 @@ interface Props {
   /** Schlüssel, unter dem der Zustand „Erledigt aufgeklappt“ gespeichert wird */
   doneKey?: string;
   empty?: ReactNode;
+  /** heute deutlich mehr geplant als sonst geschafft → dezenter Hinweis */
+  capacity?: { plannedMin: number; capacity: Capacity };
 }
 
 /** offen und nicht gerade in Arbeit (die steht getrennt oben) */
 const isOpen = (t: Task) => !t.done && !t.skipped && !t.inProgress;
 
 /** Sortierbare Aufgabenliste mit einklappbaren Bereichen „Erledigt“ und „Übersprungen“. */
-export function TaskList({ tasks, context, previews = [], postponed = [], doneKey = "day", empty }: Props) {
+export function TaskList({ tasks, context, previews = [], postponed = [], doneKey = "day", empty, capacity }: Props) {
   const open = tasks.filter(isOpen);
   const working = tasks.filter((t) => t.inProgress && !t.done && !t.skipped);
   const done = tasks.filter((t) => t.done);
@@ -90,19 +94,19 @@ export function TaskList({ tasks, context, previews = [], postponed = [], doneKe
           </div>
           <AnimatePresence initial={false}>
             {working.map((t) => (
-              <TaskItem key={t.id} task={t} context={context} />
+              <TaskItem key={t.id} task={t} context={context} group={working} />
             ))}
           </AnimatePresence>
         </div>
       )}
-      {open.length + working.length > 0 && <ListToolbar open={[...working, ...open]} />}
+      {open.length + working.length > 0 && <ListToolbar open={[...working, ...open]} capacity={capacity} />}
       {!tasks.length && previews.length > 0 && (
         <div className="mb-1 px-1 text-[13px] text-ink-3">Noch keine besonderen Aufgaben für diesen Tag.</div>
       )}
       <SortableContext items={shown.map((t) => t.id)} strategy={verticalListSortingStrategy}>
         <AnimatePresence initial={false}>
           {shown.map((t) => (
-            <SortableTaskItem key={t.id} task={t} context={context} />
+            <SortableTaskItem key={t.id} task={t} context={context} group={shown} />
           ))}
         </AnimatePresence>
       </SortableContext>
@@ -183,7 +187,7 @@ function Collapsible({
           >
             <AnimatePresence initial={false}>
               {items.map((t) => (
-                <TaskItem key={t.id} task={t} context={context} />
+                <TaskItem key={t.id} task={t} context={context} group={items} />
               ))}
             </AnimatePresence>
             {extra}
@@ -195,7 +199,8 @@ function Collapsible({
 }
 
 /** Zeile über der Liste: offene Aufgaben, geschätzte Zeit, Sortierung. */
-function ListToolbar({ open }: { open: Task[] }) {
+function ListToolbar({ open, capacity }: { open: Task[]; capacity?: Props["capacity"] }) {
+  const today = useStore((s) => s.today);
   const sortMode = useStore((s) => s.sortMode);
   const setSortMode = useStore((s) => s.setSortMode);
   const [menu, setMenu] = useState(false);
@@ -214,6 +219,19 @@ function ListToolbar({ open }: { open: Task[] }) {
           >
             <Timer size={12} /> ≈ {formatMinutes(minutes)}
             {withDuration < open.length && "+"}
+          </span>
+        )}
+        {capacity && (
+          <span
+            className="inline-flex items-center gap-1 text-ink-2"
+            data-testid="capacity-hint"
+            title={`Heute sind ≈ ${formatMinutes(capacity.plannedMin)} geplant. ${
+              capacity.capacity.weekday
+                ? `An deinen letzten ${capacity.capacity.samples} ${weekdayName(today)}en`
+                : "In den letzten 4 Wochen"
+            } hast du typischerweise Aufgaben mit zusammen ≈ ${formatMinutes(capacity.capacity.minutes)} erledigt (laut Schätzungen).`}
+          >
+            <Gauge size={12} /> mehr als sonst (meist ≈ {formatMinutes(capacity.capacity.minutes)})
           </span>
         )}
       </span>

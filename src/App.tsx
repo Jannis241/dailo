@@ -5,16 +5,22 @@ import { useEffect, useState } from "react";
 import { DialogHost } from "./components/Dialog";
 import { Logo, Sidebar } from "./components/Sidebar";
 import { ToastHost } from "./components/Toasts";
+import { SelectionBar } from "./components/SelectionBar";
 import { addDays } from "./lib/dates";
 import { useStore, type View } from "./lib/store";
 import { DailyView } from "./views/DailyView";
 import { GeneralView } from "./views/GeneralView";
 import { SettingsView } from "./views/SettingsView";
-import { StatsView } from "./views/StatsView";
+import { lazy, Suspense } from "react";
 import { TodayView } from "./views/TodayView";
 import { WeekView } from "./views/WeekView";
 
 const VIEWS: View[] = ["today", "week", "general", "daily", "stats", "settings"];
+
+// Statistik & Erkenntnisse (der größte Teil des Codes) erst bei Bedarf laden –
+// kurz nach dem Start im Hintergrund, damit das Öffnen trotzdem sofort geht.
+const loadStats = () => import("./views/StatsView");
+const StatsView = lazy(() => loadStats().then((m) => ({ default: m.StatsView })));
 
 function isTyping(e: KeyboardEvent) {
   const el = e.target as HTMLElement | null;
@@ -37,6 +43,8 @@ export default function App() {
 
   useEffect(() => {
     init();
+    const id = window.setTimeout(() => void loadStats(), 1500);
+    return () => window.clearTimeout(id);
   }, [init]);
 
   // Tageswechsel erkennen (Mitternacht, Aufwachen aus dem Ruhezustand, Zeitzonenwechsel)
@@ -73,6 +81,11 @@ export default function App() {
           return;
         }
       }
+      // Esc hebt die Mehrfachauswahl auf (offene Menüs/Dialoge schließen zuerst sich selbst)
+      if (e.key === "Escape" && s.selectionAnchor !== null && !document.querySelector("[role=dialog],[role=alertdialog]")) {
+        s.clearSelection();
+        return;
+      }
       if (s.view === "week" && !isTyping(e) && !e.metaKey && !e.altKey && !e.ctrlKey) {
         if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
           if (document.querySelector("[role=dialog],[role=alertdialog]")) return;
@@ -83,6 +96,19 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Klick neben die Aufgaben (und die Leiste) hebt die Mehrfachauswahl auf
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      const s = useStore.getState();
+      if (s.selectionAnchor === null) return;
+      const el = e.target as HTMLElement;
+      if (el.closest("[data-task-id],[data-selection-bar],[role=dialog],[role=alertdialog]")) return;
+      s.clearSelection();
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
   }, []);
 
   // Rechtsklick-Menü des Browsers ausblenden (außer in Eingabefeldern)
@@ -117,13 +143,18 @@ export default function App() {
                 {view === "week" && <WeekView />}
                 {view === "general" && <GeneralView />}
                 {view === "daily" && <DailyView />}
-                {view === "stats" && <StatsView />}
+                {view === "stats" && (
+                  <Suspense fallback={<div className="min-h-[400px]" />}>
+                    <StatsView />
+                  </Suspense>
+                )}
                 {view === "settings" && <SettingsView />}
               </motion.div>
             </AnimatePresence>
           </div>
         </main>
       </div>
+      <SelectionBar />
       <ToastHost />
       <DialogHost />
       <ForgottenTimer />
