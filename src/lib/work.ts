@@ -56,3 +56,22 @@ export function toLocalInput(ms: number): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${localDateOf(ms)}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
+
+/**
+ * Geschaffte Zeit einer Liste (z. B. heute): gemessene Zeit, wo gemessen wurde
+ * (inkl. der gerade laufenden) – bei abgehakten Aufgaben ohne Messung die
+ * geschätzte Dauer. Liefert Sekunden und wie viel davon gemessen ist.
+ */
+export function doneTime(
+  tasks: Pick<Task, "done" | "durationMin" | "workedSec" | "runningSince">[],
+  now: number,
+): { sec: number; measuredSec: number; estimatedSec: number } {
+  let measuredSec = 0;
+  let estimatedSec = 0;
+  for (const t of tasks) {
+    const worked = liveSeconds(t, now);
+    if (worked > 0) measuredSec += worked;
+    else if (t.done && t.durationMin) estimatedSec += t.durationMin * 60;
+  }
+  return { sec: measuredSec + estimatedSec, measuredSec, estimatedSec };
+}

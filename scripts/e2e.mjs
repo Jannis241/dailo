@@ -575,6 +575,14 @@ try {
   check(!(await main.getByTestId("section-in-arbeit").count()), "„Nicht mehr in Arbeit“ – zurück in die offenen Aufgaben");
   const lesenTime = await row("Lesen").getByTitle("Gearbeitete Zeit").textContent();
   check(lesenTime.includes("1 h 45 min"), `Zeit = Korrektur + Sitzung bis zum gewählten Ende (${lesenTime})`);
+  {
+    const dt = main.getByTestId("done-time");
+    const text = await dt.textContent();
+    const title = await dt.getAttribute("title");
+    const min = (s) => { const h = /(\d+) h/.exec(s); const m = /(\d+) min/.exec(s); return (h ? +h[1] * 60 : 0) + (m ? +m[1] : 0); };
+    check(/geschafft$/.test(text.trim()) && min(text) >= 105, `Geschaffte Zeit des Tages wird angezeigt (${text.trim()})`);
+    check(title.includes("gemessen"), `… mit Aufschlüsselung im Tooltip (${title})`);
+  }
   // Abhaken aus „Offen von früheren Tagen“ zählt heute
   await main.getByText("Offen von früheren Tagen").click();
   await wait(300);

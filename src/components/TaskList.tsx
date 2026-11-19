@@ -1,6 +1,7 @@
 import { useDndContext, useDndMonitor, useDroppable } from "@dnd-kit/core";
 import { SortableContext, arrayMove, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { ArrowDown, ArrowRight, ArrowUpDown, Check, ChevronDown, Clock, Gauge, Inbox, Repeat, Timer, Undo2 } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUpDown, Check, CheckCheck, ChevronDown, Clock, Gauge, Inbox, Repeat, Timer, Undo2 } from "lucide-react";
+import { doneTime, useNow } from "../lib/work";
 import type { Capacity } from "../lib/analyses";
 import { weekdayName } from "../lib/dates";
 import { AnimatePresence, motion } from "motion/react";
@@ -120,7 +121,9 @@ export function TaskList({ tasks, context, previews = [], postponed = [], doneKe
           </SortableContext>
         </div>
       )}
-      {open.length + working.length > 0 && <ListToolbar open={[...working, ...open]} capacity={capacity} />}
+      {(open.length + working.length > 0 || (context === "day" && tasks.some(hasDoneTime))) && (
+        <ListToolbar open={[...working, ...open]} all={context === "day" ? tasks : null} capacity={capacity} />
+      )}
       {!tasks.length && previews.length > 0 && (
         <div className="mb-1 px-1 text-[13px] text-ink-3">Noch keine besonderen Aufgaben für diesen Tag.</div>
       )}
@@ -219,8 +222,14 @@ function Collapsible({
   );
 }
 
-/** Zeile über der Liste: offene Aufgaben, geschätzte Zeit, Sortierung. */
-function ListToolbar({ open, capacity }: { open: Task[]; capacity?: Props["capacity"] }) {
+/** Trägt die Aufgabe etwas zur geschafften Zeit bei? (gemessen oder abgehakt mit Schätzung) */
+const hasDoneTime = (t: Task) => t.workedSec > 0 || t.runningSince !== null || (t.done && t.durationMin !== null);
+
+/** Zeile über der Liste: offene Aufgaben, geschätzte Zeit, geschaffte Zeit, Sortierung. */
+function ListToolbar({ open, all, capacity }: { open: Task[]; all: Task[] | null; capacity?: Props["capacity"] }) {
+  // geschaffte Zeit des Tages – läuft gerade eine Messung, zählt sie live mit
+  const now = useNow(!!all?.some((t) => t.runningSince !== null), 15_000);
+  const achieved = all ? doneTime(all, now) : null;
   const today = useStore((s) => s.today);
   // Wird die Aufgabe „In Arbeit“ gezogen, wird diese Zeile zur Ablagezone (gleiche Höhe – nichts springt)
   const { active } = useDndContext();
@@ -256,6 +265,20 @@ function ListToolbar({ open, capacity }: { open: Task[]; capacity?: Props["capac
           >
             <Clock size={12} /> ≈ {formatMinutes(minutes)}
             {withDuration < open.length && "+"}
+          </span>
+        )}
+        {achieved && achieved.sec >= 60 && (
+          <span
+            className="tabular inline-flex items-center gap-1 text-ink-2"
+            data-testid="done-time"
+            title={`Geschafft: ${[
+              achieved.measuredSec >= 60 && `${formatMinutes(achieved.measuredSec / 60)} gemessen`,
+              achieved.estimatedSec >= 60 && `${formatMinutes(achieved.estimatedSec / 60)} geschätzt (abgehakt ohne Zeitmessung)`,
+            ]
+              .filter(Boolean)
+              .join(" + ")}`}
+          >
+            <CheckCheck size={12} /> {formatMinutes(achieved.sec / 60)} geschafft
           </span>
         )}
         {capacity && (
