@@ -8,7 +8,7 @@ use crate::error::{AppError, AppResult};
 use rusqlite::Connection;
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i32 = 4;
+pub const SCHEMA_VERSION: i32 = 5;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE categories (
@@ -126,6 +126,20 @@ ALTER TABLE tasks ADD COLUMN skip_reason TEXT
 /// Version 4: Verschieben protokollieren (eine Aufgabe, die von einem schon
 /// begonnenen Tag weg verschoben wird, zählt dort als nicht geschafft) und eine
 /// Notiz mit optionaler Stimmung pro Tag.
+/// Version 5: „In Arbeit“ und Zeitmessung. Eine Sitzung ohne Ende läuft gerade.
+/// Nachträge/Korrekturen von Hand sind Einträge mit `manual_sec` (auch negativ).
+const MIGRATION_V5: &str = r#"
+ALTER TABLE tasks ADD COLUMN in_progress_at TEXT;
+CREATE TABLE work_sessions (
+    id          INTEGER PRIMARY KEY,
+    task_id     INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    started_at  TEXT    NOT NULL,
+    ended_at    TEXT,
+    manual_sec  INTEGER
+);
+CREATE INDEX idx_work_sessions_task ON work_sessions(task_id);
+"#;
+
 const MIGRATION_V4: &str = r#"
 CREATE TABLE postponements (
     id         INTEGER PRIMARY KEY,
@@ -206,7 +220,10 @@ pub fn migrate(conn: &mut Connection) -> AppResult<()> {
     if version < 4 {
         tx.execute_batch(MIGRATION_V4)?;
     }
-    // Künftige Migrationen:  if version < 5 { tx.execute_batch(MIGRATION_V5)?; }
+    if version < 5 {
+        tx.execute_batch(MIGRATION_V5)?;
+    }
+    // Künftige Migrationen:  if version < 6 { tx.execute_batch(MIGRATION_V6)?; }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
     Ok(())

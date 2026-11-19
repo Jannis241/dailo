@@ -4,6 +4,7 @@ import { formatRelativeInline } from "./dates";
 import { attempt, mutate, useStore } from "./store";
 import { SKIP_REASONS } from "./skip";
 import type { Postponed, Task } from "./types";
+import { confirmDialog } from "../components/Dialog";
 
 const toast = (...a: Parameters<ReturnType<typeof useStore.getState>["toast"]>) => useStore.getState().toast(...a);
 const today = () => useStore.getState().today;
@@ -89,5 +90,50 @@ export async function unskipTask(task: Task) {
   toast({
     message: `${quote(task.title)} ist wieder offen`,
     action: { label: "Rückgängig", run: () => void mutate(() => api.skipTasks([task.id], task.skipReason)) },
+  });
+}
+
+/**
+ * Startet „In Arbeit“ (oder setzt fort). Eine zukünftige Aufgabe wird nach
+ * Rückfrage auf heute geholt; eine von einem früheren Tag kommt automatisch auf
+ * heute (dort zählt sie dann als verschoben).
+ */
+export async function startWork(task: Task) {
+  const t = today();
+  if (task.date && task.date > t) {
+    const ok = await confirmDialog({
+      title: "Auf heute holen?",
+      message: `${quote(task.title)} ist für ${formatRelativeInline(task.date, t)} geplant. Um daran zu arbeiten, holst du sie auf heute.`,
+      confirmLabel: "Auf heute & starten",
+    });
+    if (!ok) return;
+    if (!(await attempt(() => api.moveTask(task.id, t)))) return;
+  }
+  const started = await mutate(() => api.startWork(task.id));
+  if (started && task.date && task.date < t) {
+    toast({ message: `${quote(task.title)} ist jetzt auf heute (${formatRelativeInline(task.date, t)} zählt sie als verschoben)` });
+  }
+}
+
+export const pauseWork = (task: Task) => attempt(() => api.pauseWork(task.id));
+export const stopWork = (task: Task) => attempt(() => api.stopWork(task.id));
+
+/**
+ * Abhaken, das heute zählt: für Aufgaben aus „Offen von früheren Tagen“ und
+ * Aufgaben zukünftiger Tage. Sie kommen dabei auf heute.
+ */
+export async function completeToday(task: Task) {
+  const done = await mutate(() => api.completeToday(task.id));
+  if (!done) return;
+  toast({
+    message: `${quote(task.title)} heute erledigt`,
+    action: {
+      label: "Rückgängig",
+      run: () =>
+        void mutate(async () => {
+          await api.setTaskDone(task.id, false);
+          await undoMove(task);
+        }),
+    },
   });
 }

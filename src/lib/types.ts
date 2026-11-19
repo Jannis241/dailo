@@ -36,6 +36,12 @@ export interface Task {
   /** bewusst nicht gemacht („Übersprungen“) – schließt `done` aus */
   skipped: boolean;
   skipReason: SkipReason | null;
+  /** gerade in Arbeit (läuft oder pausiert) – höchstens eine Aufgabe */
+  inProgress: boolean;
+  /** Beginn der laufenden Sitzung (UTC, ISO); null = Zeit steht */
+  runningSince: string | null;
+  /** gearbeitete Sekunden ohne die laufende Sitzung */
+  workedSec: number;
 }
 
 export type SkipReason = "time" | "obsolete" | "motivation" | "other";
@@ -210,6 +216,19 @@ export interface InsightData {
   postponed: FactPostponed[];
   /** nur die Stimmung – der Notiztext wird nie ausgewertet */
   moods: { date: string; mood: number }[];
+  work: FactWork[];
+}
+
+/** Arbeitssitzung in lokaler Zeit; Nachträge (`manual`) haben keine Uhrzeit-Spanne. */
+export interface FactWork {
+  taskId: number;
+  /** lokale Zeit „YYYY-MM-DDTHH:MM:SS“ */
+  start: string;
+  /** null = läuft gerade */
+  end: string | null;
+  /** bei Nachträgen auch negativ (Korrektur) */
+  seconds: number;
+  manual: boolean;
 }
 
 export interface FactPostponed {

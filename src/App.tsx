@@ -1,3 +1,4 @@
+import { ForgottenTimer } from "./components/ForgottenTimer";
 import { AlertTriangle } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { useEffect, useState } from "react";
@@ -125,6 +126,7 @@ export default function App() {
       </div>
       <ToastHost />
       <DialogHost />
+      <ForgottenTimer />
     </MotionConfig>
   );
 }

@@ -2,11 +2,12 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
   ArrowRight, CalendarClock, CalendarPlus, Check, ChevronDown, ChevronLeft, Ellipsis, GripVertical, Inbox,
-  ListChecks, MessageSquareText, Repeat, SkipForward, Sun, TextAlignStart, Trash, Undo2,
+  ListChecks, MessageSquareText, Pause, Play, Repeat, SkipForward, Square, Sun, TextAlignStart, Timer, Trash, Undo2,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Fragment, memo, useEffect, useRef, useState, type HTMLAttributes } from "react";
-import { copyToDay, deleteTask, moveTask, skipTasks, unskipTask } from "../lib/actions";
+import { completeToday, copyToDay, deleteTask, moveTask, pauseWork, skipTasks, startWork, stopWork, unskipTask } from "../lib/actions";
+import { formatClock, formatWorked, liveSeconds, useNow } from "../lib/work";
 import { api } from "../lib/api";
 import { addDays, formatRelative, formatShort } from "../lib/dates";
 import { SKIP_REASONS, canSkip, reasonLabel } from "../lib/skip";
@@ -54,24 +55,41 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps }: Pro
   const [checked, setChecked] = useState(task.done);
   const timer = useRef<number | undefined>(undefined);
 
+  const pending = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     if (timer.current === undefined) setChecked(task.done);
   }, [task.done]);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  // Verschwindet die Zeile, bevor der Haken gespeichert ist (z. B. Ansicht
+  // gewechselt), wird sofort gespeichert – ein Haken geht nie verloren.
+  useEffect(
+    () => () => {
+      window.clearTimeout(timer.current);
+      pending.current?.();
+    },
+    [],
+  );
 
+  // Aus „Offen von früheren Tagen“ oder an einem zukünftigen Tag abgehakt:
+  // zählt heute (die Aufgabe kommt dabei auf heute).
+  const countsToday = context === "overdue" || (task.date !== null && task.date > today);
   const toggle = (done: boolean) => {
     setChecked(done);
     window.clearTimeout(timer.current);
+    pending.current = undefined;
     if (done === task.done) {
       timer.current = undefined;
       return;
     }
     const run = () => {
       timer.current = undefined;
-      attempt(() => api.setTaskDone(task.id, done));
+      pending.current = undefined;
+      if (done && countsToday) completeToday(task);
+      else attempt(() => api.setTaskDone(task.id, done));
     };
-    if (done) timer.current = window.setTimeout(run, DONE_DELAY);
-    else run();
+    if (done) {
+      pending.current = run;
+      timer.current = window.setTimeout(run, DONE_DELAY);
+    } else run();
   };
 
   const category = categories.find((c) => c.id === task.categoryId);
@@ -79,9 +97,11 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps }: Pro
   const allSubsDone = task.subtasks.length > 0 && subDone === task.subtasks.length;
   const nextPlanned = task.plannedDates.find((d) => d >= today);
   const skipped = task.skipped && !checked;
+  const working = task.inProgress && !checked;
+  const showWorked = !working && task.workedSec > 0;
   const hasMeta =
     skipped || task.kind === "daily" || category || task.subtasks.length > 0 || task.notes.trim() || nextPlanned || context === "overdue" ||
-    task.difficulty !== null || task.durationMin !== null;
+    task.difficulty !== null || task.durationMin !== null || showWorked;
 
   return (
     <motion.div
@@ -96,7 +116,11 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps }: Pro
           data-task-id={task.id}
           data-task-title={task.title}
           className={`group/row relative rounded-xl border bg-surface transition-[border-color,box-shadow] duration-150 ${
-            expanded ? "border-line-strong shadow-pop" : "border-line shadow-card hover:border-line-strong"
+            working
+              ? "border-accent/45 shadow-pop ring-1 ring-accent/20"
+              : expanded
+                ? "border-line-strong shadow-pop"
+                : "border-line shadow-card hover:border-line-strong"
           }`}
         >
           {/* Kopfzeile: Klick klappt auf, Ziehen verschiebt */}
@@ -166,6 +190,12 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps }: Pro
                   )}
                   {category && <CategoryLabel category={category} />}
                   <EffortMeta difficulty={task.difficulty} durationMin={task.durationMin} />
+                  {showWorked && (
+                    <span className="tabular inline-flex shrink-0 items-center gap-1" title="Gearbeitete Zeit">
+                      <Timer size={12} />
+                      {formatWorked(task.workedSec)}
+                    </span>
+                  )}
                   {task.subtasks.length > 0 && (
                     <span className={`tabular inline-flex items-center gap-1 ${allSubsDone ? "text-success" : ""}`}>
                       <ListChecks size={12} />
@@ -198,6 +228,7 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps }: Pro
                   Auf heute <ArrowRight size={12} />
                 </button>
               )}
+              <WorkControl task={task} checked={checked} />
               <TaskMenu task={task} context={context} visible={expanded} />
               <button
                 type="button"
@@ -228,6 +259,128 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps }: Pro
     </motion.div>
   );
 });
+
+/** Kann an der Aufgabe gearbeitet werden? (offen, nicht übersprungen) */
+const canWork = (task: Task) => !task.done && !task.skipped;
+
+/** ▶ in der Zeile; während der Arbeit: laufende Zeit + Pause/Weiter. */
+function WorkControl({ task, checked }: { task: Task; checked: boolean }) {
+  const running = task.runningSince !== null;
+  const now = useNow(running && task.inProgress);
+  if (checked || !canWork(task)) return null;
+  if (!task.inProgress) {
+    return (
+      <button
+        type="button"
+        aria-label={`An „${task.title}“ arbeiten`}
+        title="Starten – an dieser Aufgabe arbeiten"
+        onClick={() => startWork(task)}
+        className="grid size-7 place-items-center rounded-lg text-ink-3 opacity-0 transition hover:bg-accent-soft hover:text-accent-text focus-visible:opacity-100 group-hover/row:opacity-100"
+      >
+        <Play size={14} strokeWidth={2.2} />
+      </button>
+    );
+  }
+  const sec = liveSeconds(task, now);
+  const est = task.durationMin ? task.durationMin * 60 : null;
+  return (
+    <div className="mr-0.5 flex items-center gap-1" data-testid="work-control">
+      <span
+        className={`tabular inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[12px] font-medium ${
+          running ? "bg-accent-soft text-accent-text" : "bg-surface-2 text-ink-2"
+        }`}
+        title={est ? `${formatWorked(sec)} von ${formatWorked(est)} geschätzt` : "Gearbeitete Zeit"}
+        data-testid="work-clock"
+      >
+        {running ? (
+          <span className="relative flex size-1.5">
+            <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60 motion-reduce:hidden" />
+            <span className="relative inline-flex size-1.5 rounded-full bg-accent" />
+          </span>
+        ) : (
+          <Pause size={11} strokeWidth={2.4} />
+        )}
+        {formatClock(sec)}
+        {est && <span className="font-normal opacity-70">/ {formatWorked(est)}</span>}
+      </span>
+      <button
+        type="button"
+        aria-label={running ? "Pausieren" : "Weiter"}
+        title={running ? "Pause – Zeit anhalten" : "Weiter – Zeit läuft wieder"}
+        onClick={() => (running ? pauseWork(task) : startWork(task))}
+        className="grid size-7 place-items-center rounded-lg text-ink-2 hover:bg-surface-2 hover:text-ink"
+      >
+        {running ? <Pause size={14} strokeWidth={2.2} /> : <Play size={14} strokeWidth={2.2} />}
+      </button>
+    </div>
+  );
+}
+
+/** Gearbeitete Zeit in den Details – nachtragen oder korrigieren. */
+function WorkTimeField({ task }: { task: Task }) {
+  const now = useNow(task.runningSince !== null);
+  const sec = liveSeconds(task, now);
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState("");
+  const est = task.durationMin ? task.durationMin * 60 : null;
+  const save = () => {
+    setEditing(false);
+    const v = value.trim().replace(",", ".");
+    if (!v) return;
+    // „90“ = Minuten, „1:30“ = Stunden:Minuten
+    const m = v.includes(":") ? v.split(":").reduce((h, x, i) => (i === 0 ? Number(x) * 60 : h + Number(x)), 0) : Number(v);
+    if (!Number.isFinite(m) || m < 0) return;
+    attempt(() => api.setWorkedTime(task.id, Math.round(m * 60)));
+  };
+  return (
+    <section>
+      <SectionLabel>Gearbeitete Zeit</SectionLabel>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px]">
+        {editing ? (
+          <input
+            autoFocus
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            onBlur={save}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.key === "Escape") {
+                setValue("");
+                setEditing(false);
+              }
+            }}
+            aria-label="Gearbeitete Minuten"
+            placeholder="z. B. 90 oder 1:30"
+            className="tabular h-7 w-[150px] rounded-lg border border-line-strong bg-surface-2 px-2 text-[13px] outline-none focus:border-accent"
+          />
+        ) : (
+          <span className="tabular font-medium text-ink" data-testid="worked-total">
+            {sec > 0 ? formatWorked(sec) : "Noch nichts gemessen"}
+          </span>
+        )}
+        {est && sec > 0 && !editing && (
+          <span className="tabular text-ink-3">
+            geschätzt {formatWorked(est)} · {Math.round((sec / est) * 100)} %
+          </span>
+        )}
+        {!editing && (
+          <button
+            type="button"
+            onClick={() => {
+              setValue(String(Math.round(sec / 60)));
+              setEditing(true);
+            }}
+            className="inline-flex h-7 items-center rounded-lg px-2 text-[12px] font-medium text-ink-2 hover:bg-surface-2 hover:text-ink"
+          >
+            {sec > 0 ? "Korrigieren" : "Nachtragen"}
+          </button>
+        )}
+        {editing && <span className="text-[12px] text-ink-3">Minuten oder Std:Min, Enter speichert</span>}
+      </div>
+    </section>
+  );
+}
 
 function TitleInput({ task }: { task: Task }) {
   const [value, setValue] = useState(task.title);
@@ -282,6 +435,7 @@ function TaskDetails({ task }: { task: Task }) {
           />
         </div>
       </section>
+      {(task.workedSec > 0 || task.inProgress || !task.skipped) && <WorkTimeField task={task} />}
       <section>
         <SectionLabel>Aufwand</SectionLabel>
         <EffortFields
@@ -443,6 +597,30 @@ function TaskMenu({ task, context, visible }: { task: Task; context: TaskContext
                   >
                     Grund …
                   </MenuItem>
+                </Fragment>
+              ),
+              canWork(task) && (
+                <Fragment key="work">
+                  {!task.inProgress && (
+                    <MenuItem icon={<Play size={15} />} onClick={() => (close(), startWork(task))}>
+                      Starten
+                    </MenuItem>
+                  )}
+                  {task.inProgress && task.runningSince !== null && (
+                    <MenuItem icon={<Pause size={15} />} onClick={() => (close(), pauseWork(task))}>
+                      Pausieren
+                    </MenuItem>
+                  )}
+                  {task.inProgress && task.runningSince === null && (
+                    <MenuItem icon={<Play size={15} />} onClick={() => (close(), startWork(task))}>
+                      Weiter
+                    </MenuItem>
+                  )}
+                  {task.inProgress && (
+                    <MenuItem icon={<Square size={14} />} onClick={() => (close(), stopWork(task))}>
+                      Nicht mehr in Arbeit
+                    </MenuItem>
+                  )}
                 </Fragment>
               ),
               !isDaily && !task.skipped && (

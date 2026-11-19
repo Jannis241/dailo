@@ -45,6 +45,12 @@ pub struct Task {
     pub skipped: bool,
     /// "time" | "obsolete" | "motivation" | "other"
     pub skip_reason: Option<String>,
+    /// gerade in Arbeit (läuft oder pausiert) – höchstens eine Aufgabe
+    pub in_progress: bool,
+    /// Beginn der laufenden Sitzung (UTC), `None` = Zeit steht
+    pub running_since: Option<String>,
+    /// gearbeitete Sekunden ohne die laufende Sitzung
+    pub worked_sec: i64,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -266,6 +272,19 @@ pub struct FactPostponed {
 }
 
 /// Stimmung eines Tages (der Notiztext wird nie ausgewertet).
+/// Eine Arbeitssitzung (lokale Zeit). Nachträge haben `manual = true` und
+/// keine Uhrzeit-Spanne; `seconds` kann dort auch negativ sein (Korrektur).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FactWork {
+    pub task_id: i64,
+    /// lokale Zeit `YYYY-MM-DDTHH:MM:SS` (bei Nachträgen: Zeitpunkt des Eintrags)
+    pub start: String,
+    pub end: Option<String>,
+    pub seconds: i64,
+    pub manual: bool,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FactMood {
@@ -282,4 +301,5 @@ pub struct InsightData {
     pub missed: Vec<FactMissed>,
     pub postponed: Vec<FactPostponed>,
     pub moods: Vec<FactMood>,
+    pub work: Vec<FactWork>,
 }

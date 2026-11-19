@@ -1,5 +1,5 @@
 import {
-  CalendarRange, ChevronDown, Clock, Gauge, Lightbulb, Repeat, RotateCw, ShieldCheck, SkipForward, Smile, Sparkles, Tag, TrendingUp, Trophy,
+  CalendarRange, ChevronDown, Clock, Gauge, Lightbulb, Repeat, RotateCw, ShieldCheck, SkipForward, Smile, Sparkles, Tag, Timer, TrendingUp, Trophy,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -17,6 +17,7 @@ const ICONS: Record<InsightTopic, ReactNode> = {
   gewohnheiten: <Sparkles size={14} />,
   uebersprungen: <SkipForward size={14} />,
   stimmung: <Smile size={14} />,
+  zeit: <Timer size={14} />,
 };
 
 /**

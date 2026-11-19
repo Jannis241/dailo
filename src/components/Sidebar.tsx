@@ -1,9 +1,11 @@
-import { CalendarDays, ChartColumn, Inbox, Repeat, Settings2, Sun } from "lucide-react";
+import { CalendarDays, ChartColumn, Inbox, Pause, Repeat, Settings2, Sun, Timer } from "lucide-react";
 import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import { api } from "../lib/api";
 import { dayOfMonth } from "../lib/dates";
 import { useLive, useStore, type View } from "../lib/store";
+import type { Task } from "../lib/types";
+import { formatClock, liveSeconds, useNow } from "../lib/work";
 
 const ITEMS: { view: View; label: string; icon: ReactNode; key: string }[] = [
   { view: "today", label: "Heute", icon: <Sun size={17} />, key: "1" },
@@ -77,8 +79,59 @@ export function Sidebar({ compact }: { compact: boolean }) {
           );
         })}
       </ul>
+      <WorkIndicator compact={compact} />
       <div className="flex-1" data-tauri-drag-region />
     </nav>
+  );
+}
+
+/** Was gerade in Arbeit ist – von überall mit einem Klick erreichbar. */
+function WorkIndicator({ compact }: { compact: boolean }) {
+  const active = useLive(() => api.activeWork(), []);
+  if (!active) return null;
+  return <WorkIndicatorCard task={active} compact={compact} />;
+}
+
+function WorkIndicatorCard({ task, compact }: { task: Task; compact: boolean }) {
+  const today = useStore((s) => s.today);
+  const setView = useStore((s) => s.setView);
+  const selectDate = useStore((s) => s.selectDate);
+  const running = task.runningSince !== null;
+  const now = useNow(running);
+  const clock = formatClock(liveSeconds(task, now));
+  const go = () => {
+    if (task.date === null) setView("general");
+    else if (task.date === today) setView("today");
+    else {
+      selectDate(task.date);
+      setView("week");
+    }
+  };
+  const label = `In Arbeit: „${task.title}“ · ${clock}${running ? "" : " (pausiert)"}`;
+  return (
+    <div className={`mt-4 ${compact ? "px-2.5" : "px-3"}`}>
+      <button
+        type="button"
+        onClick={go}
+        aria-label={label}
+        title={label}
+        data-testid="work-indicator"
+        className={`flex w-full items-center gap-2.5 rounded-lg border border-accent/30 bg-accent-softer text-left transition-colors hover:bg-accent-soft ${
+          compact ? "h-9 justify-center" : "px-3 py-2"
+        }`}
+      >
+        <span className={`grid shrink-0 place-items-center ${running ? "text-accent" : "text-ink-3"}`}>
+          {running ? <Timer size={15} /> : <Pause size={15} />}
+        </span>
+        {!compact && (
+          <span className="min-w-0 flex-1">
+            <span className="block text-[11px] font-medium text-accent-text">{running ? "In Arbeit" : "Pausiert"}</span>
+            <span className="block truncate text-[12px] text-ink">{task.title}</span>
+          </span>
+        )}
+        {!compact && <span className="tabular shrink-0 text-[12px] text-ink-2">{clock}</span>}
+      </button>
+    </div>
   );
 }
 

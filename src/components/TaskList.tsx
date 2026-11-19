@@ -26,11 +26,13 @@ interface Props {
   empty?: ReactNode;
 }
 
-const isOpen = (t: Task) => !t.done && !t.skipped;
+/** offen und nicht gerade in Arbeit (die steht getrennt oben) */
+const isOpen = (t: Task) => !t.done && !t.skipped && !t.inProgress;
 
 /** Sortierbare Aufgabenliste mit einklappbaren Bereichen „Erledigt“ und „Übersprungen“. */
 export function TaskList({ tasks, context, previews = [], postponed = [], doneKey = "day", empty }: Props) {
   const open = tasks.filter(isOpen);
+  const working = tasks.filter((t) => t.inProgress && !t.done && !t.skipped);
   const done = tasks.filter((t) => t.done);
   const skipped = tasks.filter((t) => t.skipped && !t.done);
   const sortMode = useStore((s) => s.sortMode);
@@ -59,7 +61,7 @@ export function TaskList({ tasks, context, previews = [], postponed = [], doneKe
       const to = shown.findIndex((t) => t.id === over.id);
       if (from < 0 || to < 0) return;
       const next = arrayMove(shown, from, to);
-      const ids = [...next, ...done, ...skipped].map((t) => t.id);
+      const ids = [...next, ...working, ...done, ...skipped].map((t) => t.id);
       if (manual) {
         setOrder(next);
         attempt(() => api.reorderTasks(ids));
@@ -80,7 +82,20 @@ export function TaskList({ tasks, context, previews = [], postponed = [], doneKe
 
   return (
     <div>
-      {open.length > 0 && <ListToolbar open={open} />}
+      {working.length > 0 && (
+        <div className="mb-4" data-testid="section-in-arbeit">
+          <div className="mb-1.5 flex items-center gap-1.5 px-1 text-[12px] font-medium text-accent-text">
+            <Timer size={12} strokeWidth={2.2} />
+            In Arbeit
+          </div>
+          <AnimatePresence initial={false}>
+            {working.map((t) => (
+              <TaskItem key={t.id} task={t} context={context} />
+            ))}
+          </AnimatePresence>
+        </div>
+      )}
+      {open.length + working.length > 0 && <ListToolbar open={[...working, ...open]} />}
       {!tasks.length && previews.length > 0 && (
         <div className="mb-1 px-1 text-[13px] text-ink-3">Noch keine besonderen Aufgaben für diesen Tag.</div>
       )}

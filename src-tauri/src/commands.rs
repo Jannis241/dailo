@@ -194,6 +194,48 @@ pub fn undo_move(state: State<AppState>, id: i64, date: Option<String>, position
     state.with(|c| repo::undo_move(c, id, date.as_deref(), position))
 }
 
+/// Abhaken, das heute zählt (aus „Offen von früheren Tagen“ oder ein zukünftiger Tag).
+#[tauri::command]
+pub fn complete_today(state: State<AppState>, id: i64) -> AppResult<Task> {
+    let today = state.prepare_today()?;
+    state.with(|c| repo::complete_today(c, id, &today))
+}
+
+/// Startet „In Arbeit“ (oder setzt nach einer Pause fort).
+#[tauri::command]
+pub fn start_work(state: State<AppState>, id: i64) -> AppResult<Task> {
+    let today = state.prepare_today()?;
+    state.with(|c| repo::start_work(c, id, &today))
+}
+
+#[tauri::command]
+pub fn pause_work(state: State<AppState>, id: i64) -> AppResult<Task> {
+    state.with(|c| repo::pause_work(c, id))
+}
+
+/// „Nicht mehr in Arbeit“: zurück in die offenen Aufgaben.
+#[tauri::command]
+pub fn stop_work(state: State<AppState>, id: i64) -> AppResult<()> {
+    state.with(|c| repo::stop_work(c, id))
+}
+
+#[tauri::command]
+pub fn active_work(state: State<AppState>) -> AppResult<Option<Task>> {
+    state.with(|c| repo::active_work(c))
+}
+
+/// Ende einer vergessenen, noch laufenden Sitzung nachträglich festlegen.
+#[tauri::command]
+pub fn end_work_at(state: State<AppState>, id: i64, ended_at: String) -> AppResult<Task> {
+    state.with(|c| repo::end_work_at(c, id, &ended_at))
+}
+
+/// Gearbeitete Zeit von Hand nachtragen oder korrigieren.
+#[tauri::command]
+pub fn set_worked_time(state: State<AppState>, id: i64, seconds: i64) -> AppResult<Task> {
+    state.with(|c| repo::set_worked_time(c, id, seconds))
+}
+
 /// Holt eine verschobene Aufgabe als offene Aufgabe an ihren alten Tag zurück.
 #[tauri::command]
 pub fn restore_postponed(state: State<AppState>, id: i64, from_date: String) -> AppResult<Task> {

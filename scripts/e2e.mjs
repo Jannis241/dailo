@@ -398,7 +398,16 @@ try {
   await shot("15d-tagesnotiz-dark");
   await page.reload();
   await page.getByRole("heading", { name: "19. November" }).waitFor();
-  check((await main.getByTestId("day-note").locator("textarea").inputValue()).includes("War entspannter als gedacht."), "Tagesnotiz bleibt nach Neustart erhalten");
+  // nach dem Neuladen kommt der Text asynchron – kurz darauf warten
+  const noteBack = await main
+    .getByTestId("day-note")
+    .locator("textarea")
+    .evaluate((el) => new Promise((res) => {
+      const t0 = Date.now();
+      const tick = () => (el.value.includes("War entspannter als gedacht.") ? res(true) : Date.now() - t0 > 3000 ? res(false) : setTimeout(tick, 50));
+      tick();
+    }));
+  check(noteBack, "Tagesnotiz bleibt nach Neustart erhalten");
   await main.getByText("Offen von früheren Tagen").click();
   await wait(300);
 
@@ -439,9 +448,9 @@ try {
   check(await main.getByTestId("progress").getByText(/1 übersprungen/).isVisible(), "Tagesfortschritt nennt Übersprungenes");
   await shot("15b-uebersprungen-dark");
   // Grund nachträglich in der aufgeklappten Aufgabe
-  await row("Sport machen").getByText("Sport machen", { exact: true }).click();
   await wait(300);
-  await main.getByRole("radio", { name: "Keine Lust" }).click();
+  await row("Sport machen").getByText("Sport machen", { exact: true }).click();
+  await main.getByRole("radio", { name: "Keine Lust" }).click({ timeout: 5000 });
   await wait(300);
   check((await main.getByRole("radio", { name: "Keine Lust" }).getAttribute("aria-checked")) === "true", "Grund in der aufgeklappten Aufgabe wählbar");
   await shot("15c-uebersprungen-grund-dark");
@@ -464,6 +473,90 @@ try {
   await page.getByRole("dialog").getByRole("button", { name: "Wieder öffnen" }).click();
   await wait(400);
   check(!(await skippedRow.count()) && (await row(skipTitle).count()) === 1, "„Wieder öffnen“ macht sie wieder offen");
+
+  console.log("In Arbeit & Zeitmessung");
+  await nav("Heute").click();
+  await wait(350);
+  const inWork = main.getByTestId("section-in-arbeit").locator("[data-task-title]");
+  const play = async (title) => {
+    await row(title).first().hover();
+    await row(title).first().getByRole("button", { name: `An „${title}“ arbeiten` }).click();
+    await wait(400);
+  };
+  await play("Lesen");
+  check((await inWork.count()) === 1 && (await inWork.first().getAttribute("data-task-title")) === "Lesen", "Gestartete Aufgabe steht oben unter „In Arbeit“");
+  check(await page.getByTestId("work-indicator").getByText("Lesen").isVisible(), "Hinweis in der Seitenleiste");
+  await wait(1300);
+  const clock1 = await main.getByTestId("work-clock").textContent();
+  check(/^0:0[1-9]/.test(clock1), `Zeit läuft (${clock1})`);
+  await shot("18a-in-arbeit-dark");
+  await main.getByTestId("section-in-arbeit").getByRole("button", { name: "Pausieren" }).click();
+  await wait(300);
+  check(await main.getByTestId("section-in-arbeit").getByRole("button", { name: "Weiter" }).isVisible(), "Pause: bleibt oben, Zeit steht");
+  check(await page.getByTestId("work-indicator").getByText("Pausiert").isVisible(), "Seitenleiste zeigt „Pausiert“");
+  await play("Supplemente nehmen");
+  check(
+    (await inWork.count()) === 1 && (await inWork.first().getAttribute("data-task-title")) === "Supplemente nehmen",
+    "Immer nur eine Aufgabe in Arbeit – die vorige geht zurück in die Liste",
+  );
+  check(await row("Lesen").getByTitle("Gearbeitete Zeit").isVisible(), "Bisherige Zeit bleibt an der Aufgabe");
+  // von Hand korrigieren
+  await row("Lesen").getByText("Lesen", { exact: true }).click();
+  await wait(300);
+  await row("Lesen").getByRole("button", { name: "Korrigieren" }).click();
+  await main.getByLabel("Gearbeitete Minuten").fill("45");
+  await main.getByLabel("Gearbeitete Minuten").press("Enter");
+  await wait(400);
+  check((await row("Lesen").getByTestId("worked-total").textContent()) === "45 min", "Gearbeitete Zeit von Hand korrigiert");
+  await row("Lesen").getByRole("button", { name: "Zuklappen" }).click();
+  await wait(250);
+  // Abhaken beendet „In Arbeit“
+  await main.getByRole("checkbox", { name: /„Supplemente nehmen“ als erledigt/ }).click();
+  await wait(900);
+  check(!(await main.getByTestId("section-in-arbeit").count()), "Abhaken beendet „In Arbeit“");
+  check(!(await page.getByTestId("work-indicator").count()), "… und der Hinweis in der Seitenleiste verschwindet");
+  // vergessen anzuhalten → Nachfrage beim nächsten Öffnen
+  await play("Lesen");
+  await page.evaluate(() => window.__dailoBackdateWork(5 * 3600));
+  await page.reload();
+  await page.getByRole("heading", { name: "19. November" }).waitFor();
+  await wait(700);
+  check(await page.getByRole("alertdialog").getByText("Läuft die Zeit noch?").isVisible(), "Nachfrage, wenn die Zeit sehr lange läuft");
+  await shot("18b-zeit-vergessen-dark");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Ende übernehmen" }).click();
+  await wait(500);
+  check(!(await page.getByRole("alertdialog").count()), "Ende übernommen – Dialog geschlossen");
+  check(await page.getByTestId("work-indicator").getByText("Pausiert").isVisible(), "Danach pausiert (bleibt in Arbeit)");
+  await row("Lesen").first().getByRole("button", { name: "Aktionen" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Nicht mehr in Arbeit" }).click();
+  await wait(400);
+  check(!(await main.getByTestId("section-in-arbeit").count()), "„Nicht mehr in Arbeit“ – zurück in die offenen Aufgaben");
+  const lesenTime = await row("Lesen").getByTitle("Gearbeitete Zeit").textContent();
+  check(lesenTime.includes("1 h 45 min"), `Zeit = Korrektur + Sitzung bis zum gewählten Ende (${lesenTime})`);
+  // Abhaken aus „Offen von früheren Tagen“ zählt heute
+  await main.getByText("Offen von früheren Tagen").click();
+  await wait(300);
+  const od = main.locator("section").filter({ hasText: "Offen von früheren Tagen" }).locator("[data-task-title]").first();
+  const odTitle = await od.getAttribute("data-task-title");
+  await od.getByRole("checkbox").click();
+  await wait(900);
+  check(await page.locator("[aria-live]").getByText(`„${odTitle}“ heute erledigt`).isVisible(), "Abhaken aus „Offen von früheren Tagen“ zählt heute");
+  check(await main.getByTestId("section-erledigt").locator(`[data-task-title="${odTitle}"]`).isVisible(), "… und steht heute unter „Erledigt“");
+  // zukünftige Aufgabe starten → Rückfrage, dann auf heute
+  await nav("Wochenübersicht").click();
+  await wait(300);
+  await main.getByRole("button", { name: /^Sa 21\./ }).click();
+  await wait(300);
+  await play("Zahnarzt anrufen");
+  check(await page.getByRole("alertdialog").getByText("Auf heute holen?").isVisible(), "Zukünftige Aufgabe: Rückfrage vor dem Starten");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Auf heute & starten" }).click();
+  await wait(500);
+  await nav("Heute").click();
+  await wait(350);
+  check((await inWork.first().getAttribute("data-task-title")) === "Zahnarzt anrufen", "… und läuft dann heute");
+  await main.getByTestId("section-in-arbeit").getByRole("button", { name: "Aktionen" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Nicht mehr in Arbeit" }).click();
+  await wait(300);
 
   console.log("Schmales Fenster");
   await page.setViewportSize({ width: 780, height: 620 });
@@ -504,6 +597,9 @@ try {
   await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 99999));
   await wait(300);
   await shot("23-stats-light-4");
+  for (const h of ["Wochenvergleich", "Arbeitszeit", "Wann du arbeitest", "Schätzung vs. Realität", "Liegezeit", "Persönliche Rekorde"])
+    check(await main.getByRole("heading", { name: h }).isVisible(), `Statistik zeigt „${h}“`);
+  check(await main.getByTestId("plan-vs-work").isVisible(), "Statistik: Planung vs. Arbeit");
   // Fakt des Tages
   check(await main.getByText("Fakt des Tages").isVisible(), "Fakt des Tages wird angezeigt");
   const factTitle = async () => main.getByTestId("fact-title").first().textContent();
@@ -545,7 +641,7 @@ try {
     await main.getByRole("radio", { name: r }).click();
     await wait(300);
   }
-  check(await main.getByText("pro Monat").isVisible(), "Gesamtzeitraum gruppiert nach Monaten");
+  check(await main.getByText("pro Monat", { exact: true }).isVisible(), "Gesamtzeitraum gruppiert nach Monaten");
   // Tooltip beim Überfahren einer Säule
   await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 700));
   await main.getByRole("radio", { name: "30 Tage" }).click();

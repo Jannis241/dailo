@@ -80,7 +80,12 @@ fn query_tasks(conn: &Connection, filter: &str, p: &[&dyn ToSql]) -> AppResult<V
     let sql = format!(
         "SELECT t.id, t.title, t.notes, t.category_id, t.date, t.done, t.position, t.kind,
                 t.template_id, t.source_task_id, t.difficulty, t.duration_min,
-                t.skipped_at IS NOT NULL, t.skip_reason
+                t.skipped_at IS NOT NULL, t.skip_reason, t.in_progress_at IS NOT NULL,
+                (SELECT w.started_at FROM work_sessions w
+                  WHERE w.task_id = t.id AND w.ended_at IS NULL AND w.manual_sec IS NULL),
+                (SELECT COALESCE(SUM(CASE WHEN w.manual_sec IS NOT NULL THEN w.manual_sec
+                        ELSE CAST(ROUND((julianday(w.ended_at) - julianday(w.started_at)) * 86400) AS INTEGER) END), 0)
+                   FROM work_sessions w WHERE w.task_id = t.id AND (w.ended_at IS NOT NULL OR w.manual_sec IS NOT NULL))
          FROM tasks t
          WHERE t.deleted_at IS NULL AND ({filter})
          ORDER BY t.date, t.position, t.id"
@@ -105,6 +110,9 @@ fn query_tasks(conn: &Connection, filter: &str, p: &[&dyn ToSql]) -> AppResult<V
                 duration_min: r.get(11)?,
                 skipped: r.get(12)?,
                 skip_reason: r.get(13)?,
+                in_progress: r.get(14)?,
+                running_since: r.get(15)?,
+                worked_sec: r.get(16)?,
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -316,7 +324,27 @@ pub fn set_task_done(conn: &Connection, id: i64, done: bool) -> AppResult<()> {
                 skip_reason = CASE WHEN ?1 THEN NULL ELSE skip_reason END
          WHERE id = ?4 AND deleted_at IS NULL",
         &[&done, &done_at, &now, &id],
-    )
+    )?;
+    // Abhaken beendet „In Arbeit“ und hält die Zeit an
+    if done {
+        stop_work(conn, id)?;
+    }
+    Ok(())
+}
+
+/// **Abhaken mit Zählen heute:** Aufgaben aus „Offen von früheren Tagen“ und
+/// Aufgaben zukünftiger Tage werden dabei auf heute geholt (ein früherer Tag
+/// zählt dann als verschoben) und heute als erledigt gezählt.
+pub fn complete_today(conn: &mut Connection, id: i64, today: &str) -> AppResult<Task> {
+    check_date(today)?;
+    let tx = conn.transaction()?;
+    let task = get_task(&tx, id)?;
+    if task.date.is_some() && task.date.as_deref() != Some(today) {
+        move_task(&tx, id, Some(today), today)?;
+    }
+    set_task_done(&tx, id, true)?;
+    tx.commit()?;
+    get_task(conn, id)
 }
 
 pub const SKIP_REASONS: &[&str] = &["time", "obsolete", "motivation", "other"];
@@ -364,6 +392,7 @@ pub fn skip_tasks(conn: &mut Connection, ids: &[i64], reason: Option<&str>, toda
              WHERE id = ?3",
             params![now, reason, id],
         )?;
+        stop_work(&tx, id)?;
     }
     tx.commit()?;
     Ok(())
@@ -435,7 +464,8 @@ pub fn delete_task(conn: &Connection, id: i64) -> AppResult<()> {
         conn,
         "UPDATE tasks SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
         &[&now(), &id],
-    )
+    )?;
+    stop_work(conn, id)
 }
 
 pub fn restore_task(conn: &Connection, id: i64) -> AppResult<()> {
@@ -492,6 +522,141 @@ pub fn move_task(conn: &Connection, id: i64, date: Option<&str>, today: &str) ->
          WHERE id = ?4",
         params![date, pos, now(), id],
     )?;
+    // In Arbeit geht nur heute oder in den allgemeinen Aufgaben
+    if task.in_progress && date.is_some_and(|d| d != today) {
+        stop_work(conn, id)?;
+    }
+    get_task(conn, id)
+}
+
+// ---------------------------------------------------------------------------
+// In Arbeit & Zeitmessung
+// ---------------------------------------------------------------------------
+
+/// Höchstens 1000 Stunden je Aufgabe (Schutz vor Tippfehlern).
+const MAX_WORK_SEC: i64 = 1000 * 3600;
+
+/// Hält die laufende Zeit an (`None` = jede laufende Sitzung).
+fn end_running(conn: &Connection, task_id: Option<i64>) -> AppResult<()> {
+    conn.execute(
+        "UPDATE work_sessions SET ended_at = ?1
+         WHERE ended_at IS NULL AND manual_sec IS NULL AND (?2 IS NULL OR task_id = ?2)",
+        params![now(), task_id],
+    )?;
+    Ok(())
+}
+
+/// Beendet „In Arbeit“ für diese Aufgabe; die bisherige Zeit bleibt gespeichert.
+pub fn stop_work(conn: &Connection, id: i64) -> AppResult<()> {
+    end_running(conn, Some(id))?;
+    conn.execute("UPDATE tasks SET in_progress_at = NULL WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+/// Startet (oder setzt fort): Die Aufgabe ist jetzt in Arbeit und die Zeit
+/// läuft. Eine andere Aufgabe in Arbeit geht zurück in die offenen Aufgaben.
+/// Eine Aufgabe von einem früheren Tag kommt dabei auf heute.
+pub fn start_work(conn: &mut Connection, id: i64, today: &str) -> AppResult<Task> {
+    check_date(today)?;
+    let tx = conn.transaction()?;
+    let task = get_task(&tx, id)?;
+    if task.done {
+        return Err(AppError::msg("Die Aufgabe ist schon erledigt."));
+    }
+    if task.skipped {
+        return Err(AppError::msg("Die Aufgabe ist übersprungen – öffne sie zuerst wieder."));
+    }
+    match task.date.as_deref() {
+        Some(d) if d > today => {
+            return Err(AppError::msg("Hole die Aufgabe zuerst auf heute, um daran zu arbeiten."))
+        }
+        Some(d) if d < today => {
+            move_task(&tx, id, Some(today), today)?;
+        }
+        _ => {}
+    }
+    let now = now();
+    tx.execute(
+        "UPDATE work_sessions SET ended_at = ?1 WHERE ended_at IS NULL AND manual_sec IS NULL AND task_id <> ?2",
+        params![now, id],
+    )?;
+    tx.execute(
+        "UPDATE tasks SET in_progress_at = NULL WHERE in_progress_at IS NOT NULL AND id <> ?1",
+        [id],
+    )?;
+    tx.execute(
+        "UPDATE tasks SET in_progress_at = COALESCE(in_progress_at, ?1) WHERE id = ?2",
+        params![now, id],
+    )?;
+    if task.running_since.is_none() {
+        tx.execute(
+            "INSERT INTO work_sessions (task_id, started_at) VALUES (?1, ?2)",
+            params![id, now],
+        )?;
+    }
+    tx.commit()?;
+    get_task(conn, id)
+}
+
+/// Pause: Zeit anhalten, die Aufgabe bleibt in Arbeit.
+pub fn pause_work(conn: &Connection, id: i64) -> AppResult<Task> {
+    get_task(conn, id)?;
+    end_running(conn, Some(id))?;
+    get_task(conn, id)
+}
+
+/// Die Aufgabe, die gerade in Arbeit ist (läuft oder pausiert).
+pub fn active_work(conn: &Connection) -> AppResult<Option<Task>> {
+    Ok(query_tasks(conn, "t.in_progress_at IS NOT NULL", &[])?.pop())
+}
+
+fn parse_utc(s: &str) -> AppResult<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_rfc3339(s)
+        .map(|d| d.with_timezone(&chrono::Utc))
+        .map_err(|_| AppError::msg("Ungültige Uhrzeit."))
+}
+
+/// Vergessen anzuhalten: setzt das Ende der laufenden Sitzung nachträglich.
+/// Die Aufgabe bleibt in Arbeit (pausiert).
+pub fn end_work_at(conn: &Connection, id: i64, ended_at: &str) -> AppResult<Task> {
+    let task = get_task(conn, id)?;
+    let Some(since) = task.running_since.as_deref() else {
+        return Err(AppError::msg("Für diese Aufgabe läuft gerade keine Zeit."));
+    };
+    let start = parse_utc(since)?;
+    let end = parse_utc(ended_at)?;
+    if end <= start {
+        return Err(AppError::msg("Das Ende muss nach dem Start liegen."));
+    }
+    if end > chrono::Utc::now() + chrono::Duration::minutes(1) {
+        return Err(AppError::msg("Das Ende kann nicht in der Zukunft liegen."));
+    }
+    conn.execute(
+        "UPDATE work_sessions SET ended_at = ?1 WHERE task_id = ?2 AND ended_at IS NULL AND manual_sec IS NULL",
+        params![end.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(), id],
+    )?;
+    get_task(conn, id)
+}
+
+/// Gearbeitete Zeit von Hand festlegen (nachtragen oder korrigieren). Gespeichert
+/// wird nur die Differenz als eigener Eintrag – gemessene Sitzungen bleiben erhalten.
+pub fn set_worked_time(conn: &Connection, id: i64, total_sec: i64) -> AppResult<Task> {
+    if !(0..=MAX_WORK_SEC).contains(&total_sec) {
+        return Err(AppError::msg("Die Zeit muss zwischen 0 und 1000 Stunden liegen."));
+    }
+    let task = get_task(conn, id)?;
+    let running = match task.running_since.as_deref() {
+        Some(s) => (chrono::Utc::now() - parse_utc(s)?).num_seconds().max(0),
+        None => 0,
+    };
+    let delta = total_sec - (task.worked_sec + running);
+    if delta != 0 {
+        let now = now();
+        conn.execute(
+            "INSERT INTO work_sessions (task_id, started_at, ended_at, manual_sec) VALUES (?1, ?2, ?2, ?3)",
+            params![id, now, delta],
+        )?;
+    }
     get_task(conn, id)
 }
 
@@ -1619,6 +1784,27 @@ pub fn insight_data(conn: &Connection, today: &str) -> AppResult<InsightData> {
     let moods = stmt
         .query_map([today], |r| Ok(FactMood { date: r.get(0)?, mood: r.get(1)? }))?
         .collect::<Result<_, _>>()?;
+    let mut stmt = conn.prepare(
+        "SELECT w.task_id,
+                strftime('%Y-%m-%dT%H:%M:%S', w.started_at, 'localtime'),
+                strftime('%Y-%m-%dT%H:%M:%S', w.ended_at, 'localtime'),
+                CASE WHEN w.manual_sec IS NOT NULL THEN w.manual_sec
+                     ELSE CAST(ROUND((julianday(COALESCE(w.ended_at, 'now')) - julianday(w.started_at)) * 86400) AS INTEGER) END,
+                w.manual_sec IS NOT NULL
+         FROM work_sessions w JOIN tasks t ON t.id = w.task_id
+         WHERE t.deleted_at IS NULL ORDER BY w.started_at, w.id",
+    )?;
+    let work = stmt
+        .query_map([], |r| {
+            Ok(FactWork {
+                task_id: r.get(0)?,
+                start: r.get(1)?,
+                end: r.get(2)?,
+                seconds: r.get(3)?,
+                manual: r.get(4)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
     Ok(InsightData {
         today: today.to_string(),
         first_use: get_setting(conn, "first_use")?.unwrap_or_else(|| today.to_string()),
@@ -1626,6 +1812,7 @@ pub fn insight_data(conn: &Connection, today: &str) -> AppResult<InsightData> {
         missed,
         postponed,
         moods,
+        work,
     })
 }
 
@@ -2250,6 +2437,134 @@ mod tests {
         assert_eq!(list_postponed(&c, WED).unwrap()[0].to_date, None);
     }
 
+    /// Lässt die laufende Sitzung einer Aufgabe `secs` Sekunden früher beginnen.
+    fn backdate_running(c: &Connection, id: i64, secs: i64) {
+        let start = (chrono::Utc::now() - chrono::Duration::seconds(secs))
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string();
+        c.execute(
+            "UPDATE work_sessions SET started_at = ?1 WHERE task_id = ?2 AND ended_at IS NULL",
+            params![start, id],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn only_one_task_is_in_progress_and_time_adds_up() {
+        let mut c = conn();
+        let a = create_task(&c, "A", Some(WED), None).unwrap();
+        let b = create_task(&c, "B", None, None).unwrap();
+        let started = start_work(&mut c, a.id, WED).unwrap();
+        assert!(started.in_progress && started.running_since.is_some());
+        backdate_running(&c, a.id, 600);
+        // B starten: A geht zurück in die offenen Aufgaben, ihre Zeit bleibt
+        start_work(&mut c, b.id, WED).unwrap();
+        let a2 = get_task(&c, a.id).unwrap();
+        assert!(!a2.in_progress && a2.running_since.is_none());
+        assert!((599..=601).contains(&a2.worked_sec), "{}", a2.worked_sec);
+        assert_eq!(active_work(&c).unwrap().unwrap().id, b.id);
+        // Pause: bleibt in Arbeit, Zeit steht; Fortsetzen öffnet eine neue Sitzung
+        backdate_running(&c, b.id, 120);
+        let p = pause_work(&c, b.id).unwrap();
+        assert!(p.in_progress && p.running_since.is_none());
+        assert!((119..=121).contains(&p.worked_sec));
+        start_work(&mut c, b.id, WED).unwrap();
+        backdate_running(&c, b.id, 60);
+        stop_work(&c, b.id).unwrap();
+        let b2 = get_task(&c, b.id).unwrap();
+        assert!(!b2.in_progress && (179..=181).contains(&b2.worked_sec));
+        assert!(active_work(&c).unwrap().is_none());
+        let running: i64 = c
+            .query_row("SELECT COUNT(*) FROM work_sessions WHERE ended_at IS NULL", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(running, 0, "nie mehr als eine laufende Sitzung");
+    }
+
+    #[test]
+    fn done_skip_delete_and_moving_away_stop_the_work() {
+        let mut c = conn();
+        let ids: Vec<i64> = ["Fertig", "Übersprungen", "Gelöscht", "Morgen"]
+            .iter()
+            .map(|t| create_task(&c, t, Some(WED), None).unwrap().id)
+            .collect();
+        start_work(&mut c, ids[0], WED).unwrap();
+        set_task_done(&c, ids[0], true).unwrap();
+        assert!(!get_task(&c, ids[0]).unwrap().in_progress);
+        start_work(&mut c, ids[1], WED).unwrap();
+        skip_tasks(&mut c, &[ids[1]], None, WED).unwrap();
+        assert!(!get_task(&c, ids[1]).unwrap().in_progress);
+        start_work(&mut c, ids[2], WED).unwrap();
+        delete_task(&c, ids[2]).unwrap();
+        assert!(active_work(&c).unwrap().is_none());
+        start_work(&mut c, ids[3], WED).unwrap();
+        move_task(&c, ids[3], None, WED).unwrap();
+        assert!(get_task(&c, ids[3]).unwrap().in_progress, "allgemein darf weiterlaufen");
+        move_task(&c, ids[3], Some(THU), WED).unwrap();
+        assert!(!get_task(&c, ids[3]).unwrap().in_progress);
+        // Erledigtes, Übersprungenes und Zukünftiges lässt sich nicht starten
+        assert!(start_work(&mut c, ids[0], WED).is_err());
+        assert!(start_work(&mut c, ids[1], WED).is_err());
+        assert!(start_work(&mut c, ids[3], WED).is_err());
+    }
+
+    #[test]
+    fn starting_an_overdue_task_brings_it_to_today() {
+        let mut c = conn();
+        let a = create_task(&c, "Alt", Some(MON), None).unwrap();
+        let t = start_work(&mut c, a.id, WED).unwrap();
+        assert_eq!(t.date.as_deref(), Some(WED));
+        assert_eq!(list_postponed(&c, MON).unwrap().len(), 1, "Montag zählt als verschoben");
+    }
+
+    #[test]
+    fn worked_time_can_be_corrected_and_forgotten_timers_ended() {
+        let mut c = conn();
+        let a = create_task(&c, "A", Some(WED), None).unwrap();
+        assert_eq!(set_worked_time(&c, a.id, 45 * 60).unwrap().worked_sec, 2700);
+        assert_eq!(set_worked_time(&c, a.id, 30 * 60).unwrap().worked_sec, 1800, "auch nach unten");
+        assert!(set_worked_time(&c, a.id, -1).is_err());
+        assert!(set_worked_time(&c, a.id, MAX_WORK_SEC + 1).is_err());
+        // vergessen: lief 9 Stunden, tatsächlich nur 1 Stunde gearbeitet
+        start_work(&mut c, a.id, WED).unwrap();
+        backdate_running(&c, a.id, 9 * 3600);
+        let since = get_task(&c, a.id).unwrap().running_since.unwrap();
+        let end = (parse_utc(&since).unwrap() + chrono::Duration::hours(1)).to_rfc3339();
+        let t = end_work_at(&c, a.id, &end).unwrap();
+        assert!(t.in_progress && t.running_since.is_none(), "bleibt pausiert in Arbeit");
+        assert!((5399..=5401).contains(&t.worked_sec), "{}", t.worked_sec);
+        assert!(end_work_at(&c, a.id, &end).is_err(), "läuft nicht mehr");
+        start_work(&mut c, a.id, WED).unwrap();
+        let future = (chrono::Utc::now() + chrono::Duration::hours(2)).to_rfc3339();
+        assert!(end_work_at(&c, a.id, &future).is_err());
+        assert!(end_work_at(&c, a.id, "2020-01-01T00:00:00Z").is_err(), "vor dem Start");
+        // Korrektur während die Zeit läuft: Ziel gilt ab jetzt
+        assert_eq!(set_worked_time(&c, a.id, 3600).unwrap().worked_sec + 0, 3600);
+        // Sitzungen erscheinen in den Einblick-Daten (ohne laufende Korrektur-Doppelung)
+        let data = insight_data(&c, WED).unwrap();
+        assert!(data.work.iter().any(|w| w.manual && w.seconds < 0));
+        assert!(data.work.iter().any(|w| !w.manual && w.end.is_none()));
+    }
+
+    #[test]
+    fn complete_today_counts_today() {
+        let mut c = conn();
+        let past = create_task(&c, "Nachgeholt", Some(MON), None).unwrap();
+        let future = create_task(&c, "Vorgearbeitet", Some(THU), None).unwrap();
+        let general = create_task(&c, "Allgemein", None, None).unwrap();
+        let p = complete_today(&mut c, past.id, WED).unwrap();
+        assert_eq!((p.date.as_deref(), p.done), (Some(WED), true));
+        assert_eq!(list_postponed(&c, MON).unwrap().len(), 1, "Montag: nicht geschafft");
+        let f = complete_today(&mut c, future.id, WED).unwrap();
+        assert_eq!((f.date.as_deref(), f.done), (Some(WED), true));
+        assert!(list_postponed(&c, THU).unwrap().is_empty(), "Zukunft umplanen zählt nicht");
+        let g = complete_today(&mut c, general.id, WED).unwrap();
+        assert_eq!((g.date, g.done), (None, true), "allgemeine bleiben allgemein");
+        // Rückgängig: wieder offen am alten Tag, ohne Verschiebung
+        set_task_done(&c, past.id, false).unwrap();
+        undo_move(&mut c, past.id, Some(MON), past.position).unwrap();
+        assert!(list_postponed(&c, MON).unwrap().is_empty());
+    }
+
     #[test]
     fn undo_move_never_creates_a_postponement() {
         let mut c = conn();
@@ -2528,6 +2843,8 @@ mod tests {
         create_task(&c, "B", Some(TUE), Some(cats[0].id)).unwrap();
         let g = create_task(&c, "Allgemein", None, None).unwrap();
         set_task_done(&c, g.id, true).unwrap();
+        // allgemeine Aufgaben zählen am Tag des Erledigens – unabhängig vom echten Datum machen
+        c.execute("UPDATE tasks SET done_at = '2026-11-18T10:00:00.000Z' WHERE id = ?1", [g.id]).unwrap();
         create_task(&c, "Zukunft", Some("2026-11-25"), None).unwrap();
         create_task(&c, "Weit weg", Some("2027-05-01"), None).unwrap();
 

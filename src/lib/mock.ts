@@ -7,13 +7,22 @@ import { addDays, localToday } from "./dates";
 import { SORT_OPTIONS, sortTasks } from "./sort";
 import type { Category, DayStat, SkipGroup, SkipReason, SortMode, Stats, Subtask, Task, Template, TemplateSubtask } from "./types";
 
-interface Row extends Omit<Task, "subtasks" | "plannedDates" | "skipped" | "skipReason"> {
+interface Row extends Omit<Task, "subtasks" | "plannedDates" | "skipped" | "skipReason" | "inProgress" | "runningSince" | "workedSec"> {
   deleted: boolean;
   doneAt?: string | null;
   createdAt?: string;
   skipped?: boolean;
   skipReason?: SkipReason | null;
   skippedAt?: string | null;
+  inProgressAt?: string | null;
+}
+interface WorkRow {
+  id: number;
+  taskId: number;
+  /** UTC ISO */
+  start: string;
+  end: string | null;
+  manualSec: number | null;
 }
 interface Missed {
   date: string;
@@ -32,6 +41,7 @@ interface Note {
   created: string;
 }
 interface Db {
+  work: WorkRow[];
   postponements: Postponement[];
   notes: Record<string, Note>;
   seq: number;
@@ -46,6 +56,7 @@ interface Db {
 }
 
 const KEY = "dailo-mock-db";
+const diffDaysMock = (a: string, b: string) => Math.round((new Date(b + "T12:00").getTime() - new Date(a + "T12:00").getTime()) / 86400000);
 
 /** Zurück an einen früheren Platz; dieser und alle späteren Verschiebe-Einträge entfallen. */
 function returnTask(r: Row, date: string | null, position: number | null) {
@@ -62,6 +73,7 @@ function fresh(): Db {
     ["Schule", "blue"], ["Privat", "green"], ["Sport", "orange"], ["Projekte", "violet"], ["Sonstiges", "slate"],
   ];
   return {
+    work: [],
     postponements: [],
     notes: {},
     seq: 100,
@@ -91,6 +103,7 @@ function load(): Db {
 
 let db = load();
 db.postponements ??= [];
+db.work ??= [];
 db.notes ??= {};
 const save = () => {
   try {
@@ -112,12 +125,26 @@ function title(t: unknown): string {
   return s;
 }
 
+const secs = (w: WorkRow) =>
+  w.manualSec ?? Math.round((new Date(w.end ?? new Date().toISOString()).getTime() - new Date(w.start).getTime()) / 1000);
+const runningOf = (taskId: number) => db.work.find((w) => w.taskId === taskId && w.end === null && w.manualSec === null);
+
+/** wie stop_work: Zeit anhalten, nicht mehr in Arbeit */
+function stopWork(r: Row) {
+  const w = runningOf(r.id);
+  if (w) w.end = new Date().toISOString();
+  r.inProgressAt = null;
+}
+
 function view(r: Row): Task {
-  const { deleted: _d, doneAt: _a, createdAt: _c, skippedAt: _s, ...rest } = r;
+  const { deleted: _d, doneAt: _a, createdAt: _c, skippedAt: _s, inProgressAt: _p, ...rest } = r;
   return {
     ...rest,
     skipped: !!r.skipped,
     skipReason: r.skipReason ?? null,
+    inProgress: !!r.inProgressAt,
+    runningSince: runningOf(r.id)?.start ?? null,
+    workedSec: db.work.filter((w) => w.taskId === r.id && (w.end !== null || w.manualSec !== null)).reduce((s, w) => s + secs(w), 0),
     subtasks: db.subtasks.filter((s) => s.taskId === r.id).sort((a, b) => a.position - b.position || a.id - b.id),
     plannedDates: db.tasks
       .filter((c) => !c.deleted && c.sourceTaskId === r.id && c.date)
@@ -197,7 +224,7 @@ function templates(): Template[] {
 }
 
 function setNote(date: string, patch: Partial<Note>) {
-  const n = db.notes[date] ?? { text: "", mood: null, created: localToday() };
+  const n = db.notes[date] ?? { text: "", mood: null, created: today() };
   Object.assign(n, patch);
   if (!n.text.trim() && n.mood === null) delete db.notes[date];
   else db.notes[date] = n;
@@ -209,6 +236,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
   app_init: () => {
     db.tasks = db.tasks.filter((t) => !t.deleted);
     db.postponements = db.postponements.filter((p) => db.tasks.some((t) => t.id === p.taskId));
+    db.work = db.work.filter((w) => db.tasks.some((t) => t.id === w.taskId));
     ensureDay(today());
     return { today: today(), settings: db.settings, version: "1.0.0 (Vorschau)" };
   },
@@ -269,7 +297,58 @@ const handlers: Record<string, (a: Args) => unknown> = {
     const r = row(id);
     r.done = done;
     r.doneAt = done ? new Date().toISOString() : null;
-    if (done) Object.assign(r, { skipped: false, skipReason: null, skippedAt: null });
+    if (done) {
+      Object.assign(r, { skipped: false, skipReason: null, skippedAt: null });
+      stopWork(r);
+    }
+  },
+  complete_today: ({ id }) => {
+    const r = row(id);
+    if (r.date !== null && r.date !== today()) handlers.move_task({ id, date: today() });
+    handlers.set_task_done({ id, done: true });
+    return view(r);
+  },
+  start_work: ({ id }) => {
+    const r = row(id);
+    if (r.done) fail("Die Aufgabe ist schon erledigt.");
+    if (r.skipped) fail("Die Aufgabe ist übersprungen – öffne sie zuerst wieder.");
+    if (r.date && r.date > today()) fail("Hole die Aufgabe zuerst auf heute, um daran zu arbeiten.");
+    if (r.date && r.date < today()) handlers.move_task({ id, date: today() });
+    db.tasks.filter((t) => t.id !== id && (t.inProgressAt || runningOf(t.id))).forEach(stopWork);
+    r.inProgressAt ??= new Date().toISOString();
+    if (!runningOf(id)) db.work.push({ id: nextId(), taskId: id, start: new Date().toISOString(), end: null, manualSec: null });
+    return view(r);
+  },
+  pause_work: ({ id }) => {
+    const r = row(id);
+    const w = runningOf(id);
+    if (w) w.end = new Date().toISOString();
+    return view(r);
+  },
+  stop_work: ({ id }) => void stopWork(row(id)),
+  active_work: () => {
+    const r = db.tasks.find((t) => !t.deleted && t.inProgressAt);
+    return r ? view(r) : null;
+  },
+  end_work_at: ({ id, endedAt }) => {
+    const r = row(id);
+    const w = runningOf(id) ?? fail("Für diese Aufgabe läuft gerade keine Zeit.");
+    const end = new Date(endedAt as string);
+    if (isNaN(end.getTime())) fail("Ungültige Uhrzeit.");
+    if (end <= new Date(w.start)) fail("Das Ende muss nach dem Start liegen.");
+    if (end.getTime() > Date.now() + 60_000) fail("Das Ende kann nicht in der Zukunft liegen.");
+    w.end = end.toISOString();
+    return view(r);
+  },
+  set_worked_time: ({ id, seconds }) => {
+    const r = row(id);
+    const target = seconds as number;
+    if (!(target >= 0 && target <= 1000 * 3600)) fail("Die Zeit muss zwischen 0 und 1000 Stunden liegen.");
+    const current = db.work.filter((w) => w.taskId === id).reduce((s, w) => s + secs(w), 0);
+    const delta = target - current;
+    const now = new Date().toISOString();
+    if (delta !== 0) db.work.push({ id: nextId(), taskId: id, start: now, end: now, manualSec: delta });
+    return view(r);
   },
   skip_tasks: ({ ids, reason }) => {
     const rows = (ids as number[]).map(row);
@@ -283,6 +362,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
         continue;
       }
       Object.assign(r, { done: false, doneAt: null, skipped: true, skipReason: reason ?? null, skippedAt: new Date().toISOString() });
+      stopWork(r);
     }
   },
   unskip_tasks: ({ ids }) =>
@@ -292,7 +372,11 @@ const handlers: Record<string, (a: Args) => unknown> = {
     if (!r.skipped) fail("Diese Aufgabe ist nicht übersprungen.");
     r.skipReason = reason ?? null;
   },
-  delete_task: ({ id }) => void (row(id).deleted = true),
+  delete_task: ({ id }) => {
+    const r = row(id);
+    r.deleted = true;
+    stopWork(r);
+  },
   restore_task: ({ id }) => {
     const r = db.tasks.find((t) => t.id === id);
     if (r) r.deleted = false;
@@ -312,6 +396,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
       r.position = insertPos(date);
       r.date = date;
       Object.assign(r, { skipped: false, skipReason: null, skippedAt: null });
+      if (r.inProgressAt && date !== null && date !== today()) stopWork(r);
     }
     return view(r);
   },
@@ -448,6 +533,15 @@ const handlers: Record<string, (a: Args) => unknown> = {
               duration: r.durationMin, created: r.createdAt ?? p.from, done: r.done }]
           : [];
       }),
+      work: db.work.flatMap((w) => {
+        if (!db.tasks.some((t) => t.id === w.taskId && !t.deleted)) return [];
+        const lt = (iso: string) => {
+          const d = new Date(iso);
+          const p = (n: number) => String(n).padStart(2, "0");
+          return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+        };
+        return [{ taskId: w.taskId, start: lt(w.start), end: w.end ? lt(w.end) : null, seconds: secs(w), manual: w.manualSec !== null }];
+      }).sort((a, b) => a.start.localeCompare(b.start)),
       moods: Object.entries(db.notes)
         .filter(([d, n]) => n.mood !== null && d <= today())
         .map(([date, n]) => ({ date, mood: n.mood! }))
@@ -492,6 +586,12 @@ export async function mockInvoke(cmd: string, args: Args): Promise<unknown> {
   save();
   return result;
 }
+
+/** Für UI-Tests: laufende Zeit um `sec` Sekunden früher beginnen lassen (vergessener Timer). */
+(window as unknown as { __dailoBackdateWork?: (sec: number) => void }).__dailoBackdateWork = (sec) => {
+  db.work.filter((w) => w.end === null && w.manualSec === null).forEach((w) => (w.start = new Date(Date.now() - sec * 1000).toISOString()));
+  save();
+};
 
 /** Für UI-Tests: Datenbank zurücksetzen. */
 (window as unknown as { __dailoReset?: () => void }).__dailoReset = () => {
@@ -745,6 +845,28 @@ function mockStats(from: string): Stats {
   }
   db.tasks = db.tasks.filter((r) => !r.deleted);
   db.postponements = db.postponements.filter((p) => db.tasks.some((r) => r.id === p.taskId));
+  // gemessene Arbeitszeit: schwere Aufgaben und „Schule“ werden unterschätzt, Routinen gut eingeschätzt,
+  // „Lesen“ wird mit der Zeit länger
+  let seed4 = 23;
+  const rnd4 = () => ((seed4 = (seed4 * 16807) % 2147483647) / 2147483647);
+  for (const r of db.tasks) {
+    if (!r.done || !r.doneAt || rnd4() > 0.72) continue;
+    const base = r.durationMin ?? 15 + Math.floor(rnd4() * 75);
+    const daily = r.kind === "daily";
+    const age = r.date ? -diffDaysMock(t, r.date) / span : 0;
+    const factor = daily
+      ? (r.title === "Lesen" ? 0.8 + 0.6 * (1 - age) : 0.95) + (rnd4() - 0.5) * 0.3
+      : 1.1 + ((r.difficulty ?? 5) - 5) * 0.08 + (r.categoryId === 1 ? 0.3 : 0) + (rnd4() - 0.5) * 0.6;
+    let left = Math.max(2, Math.round(base * factor)) * 60;
+    let end = new Date(r.doneAt).getTime();
+    const parts = left > 50 * 60 && rnd4() < 0.7 ? 2 : 1;
+    for (let k = 0; k < parts; k++) {
+      const len = k === parts - 1 ? left : Math.round(left * (0.4 + rnd4() * 0.3));
+      db.work.push({ id: nextId(), taskId: r.id, start: new Date(end - len * 1000).toISOString(), end: new Date(end).toISOString(), manualSec: null });
+      left -= len;
+      end -= (len + (10 + Math.floor(rnd4() * 40)) * 60) * 1000;
+    }
+  }
   // eine im Voraus geschriebene Notiz für übermorgen
   db.notes[addDays(t, 2)] = { text: "Geburtstag von Oma – Geschenk mitnehmen!", mood: null, created: addDays(t, -3) };
   generate(t);

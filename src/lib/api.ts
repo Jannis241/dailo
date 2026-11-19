@@ -39,6 +39,13 @@ export const api = {
   restoreTask: (id: number) => call<void>("restore_task", { id }),
   /** Verschiebt dieselbe Aufgabe (keine Kopie). `null` = in die allgemeinen Aufgaben. */
   moveTask: (id: number, date: string | null) => call<Task>("move_task", { id, date }),
+  completeToday: (id: number) => call<Task>("complete_today", { id }),
+  startWork: (id: number) => call<Task>("start_work", { id }),
+  pauseWork: (id: number) => call<Task>("pause_work", { id }),
+  stopWork: (id: number) => call<void>("stop_work", { id }),
+  activeWork: () => call<Task | null>("active_work"),
+  endWorkAt: (id: number, endedAt: string) => call<Task>("end_work_at", { id, endedAt }),
+  setWorkedTime: (id: number, seconds: number) => call<Task>("set_worked_time", { id, seconds }),
   undoMove: (id: number, date: string | null, position: number) => call<Task>("undo_move", { id, date, position }),
   restorePostponed: (id: number, fromDate: string) => call<Task>("restore_postponed", { id, fromDate }),
   /** Aufgaben, die von diesem Tag weg verschoben wurden */

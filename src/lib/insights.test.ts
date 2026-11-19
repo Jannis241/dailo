@@ -72,7 +72,23 @@ function demo(): InsightData {
   tasks.push(base({ title: "Fahrrad reparieren", created: addDays(TODAY, -40) }));
   tasks.push(base({ title: "Buch kaufen", done: true, created: addDays(TODAY, -20), doneAt: `${addDays(TODAY, -12)} 17:00` }));
   tasks.push(base({ title: "Alte Aufgabe", date: addDays(TODAY, -9), created: addDays(TODAY, -9) }));
-  return { today: TODAY, firstUse: start, tasks, missed, postponed, moods };
+  // gemessene Zeit: schwere Aufgaben und „Schule“ dauern länger als geschätzt
+  let seed2 = 5;
+  const rnd2 = () => ((seed2 = (seed2 * 16807) % 2147483647) / 2147483647);
+  const work: InsightData["work"] = [];
+  const local = (ms: number) => {
+    const x = new Date(ms);
+    const p = (n: number) => String(n).padStart(2, "0");
+    return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())}T${p(x.getHours())}:${p(x.getMinutes())}:${p(x.getSeconds())}`;
+  };
+  for (const t of tasks) {
+    if (!t.done || t.daily || !t.duration || !t.doneAt || rnd2() < 0.2) continue;
+    const factor = 1 + ((t.difficulty ?? 5) - 5) * 0.1 + (t.categoryId === 1 ? 0.4 : 0) + (rnd2() - 0.5) * 0.2;
+    const sec = Math.round(t.duration * 60 * Math.max(0.4, factor));
+    const end = new Date(t.doneAt.replace(" ", "T") + ":00").getTime();
+    work.push({ taskId: t.id, start: local(end - sec * 1000), end: local(end), seconds: sec, manual: false });
+  }
+  return { today: TODAY, firstUse: start, tasks, missed, postponed, moods, work };
 }
 
 describe("Erkenntnisse", () => {
@@ -148,14 +164,22 @@ describe("Erkenntnisse", () => {
     expect(byId("routinen.zuverlaessigste")?.text).toContain("Supplemente");
   });
 
+  it("Zeit & Fokus: Schätzung vs. Realität aus der gemessenen Zeit", () => {
+    expect(byId("zeit.faktor")?.title).toMatch(/so lange wie geschätzt|sitzen/);
+    expect(byId("zeit.faktor-schwer")?.title).toBe("Schweres unterschätzt du");
+    expect(byId("zeit.faktor-kategorie.1")?.title).toMatch(/^Schule: /);
+    expect(byId("zeit.sitzungen")?.title).toMatch(/^Ø Fokus-Sitzung/);
+    expect(byId("zeit.kernzeit")?.title).toMatch(/Kernzeit/);
+  });
+
   it("bleibt bei wenig Daten still statt Unsinn zu behaupten", () => {
     const few = generateInsights(
-      { today: TODAY, firstUse: TODAY, tasks: [base({ date: TODAY, title: "A" })], missed: [], postponed: [], moods: [{ date: TODAY, mood: 4 }] },
+      { today: TODAY, firstUse: TODAY, tasks: [base({ date: TODAY, title: "A" })], missed: [], postponed: [], moods: [{ date: TODAY, mood: 4 }], work: [] },
       cats,
       tpls,
     );
     expect(few.length).toBeLessThanOrEqual(1);
-    expect(generateInsights({ today: TODAY, firstUse: TODAY, tasks: [], missed: [], postponed: [], moods: [] }, [], [])).toEqual([]);
+    expect(generateInsights({ today: TODAY, firstUse: TODAY, tasks: [], missed: [], postponed: [], moods: [], work: [] }, [], [])).toEqual([]);
   });
 });
 

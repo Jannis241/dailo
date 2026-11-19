@@ -166,6 +166,11 @@ export function isoWeek(iso: string): number {
 }
 
 /** Erledigt / offen-geblieben je Tag, Woche oder Monat (lückenlos). */
+/** Schlüssel des Abschnitts (Tag, Woche oder Monat), in den ein Datum fällt – wie bei `buckets`. */
+export function bucketKey(d: string, gran: Granularity): string {
+  return gran === "day" ? d : gran === "week" ? weekStart(d) : d.slice(0, 7);
+}
+
 export function buckets(days: DayStat[], from: string, to: string, gran: Granularity): Bucket[] {
   const map = byDate(days);
   const out = new Map<string, Bucket>();

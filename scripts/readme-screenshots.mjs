@@ -67,6 +67,13 @@ try {
     await main.getByRole("checkbox", { name: /„Supplemente nehmen“ als erledigt/ }).click();
     await main.getByRole("checkbox", { name: /„Mails beantworten“ als erledigt/ }).click();
     await page.waitForTimeout(900);
+    // „In Arbeit“: seit 25 Minuten an der Präsentation
+    await main.locator('[data-task-title="Präsentation vorbereiten"]').hover();
+    await main.getByRole("button", { name: "An „Präsentation vorbereiten“ arbeiten" }).click();
+    await page.evaluate(() => window.__dailoBackdateWork?.(25 * 60 + 12));
+    await page.reload();
+    await page.getByRole("heading", { name: "18. November" }).waitFor();
+    await page.waitForTimeout(700);
     await shot("heute");
 
     await main.locator('[data-task-title="Mathe lernen"]').getByText("Mathe lernen", { exact: true }).click();

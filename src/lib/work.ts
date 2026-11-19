@@ -1,0 +1,58 @@
+/** „In Arbeit“ & Zeitmessung: Formatierung und Live-Zeit. */
+import { useEffect, useState } from "react";
+import type { Task } from "./types";
+
+/** Aktuelle Zeit, die sich im angegebenen Takt aktualisiert (nur solange `active`). */
+export function useNow(active: boolean, ms = 1000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), ms);
+    return () => window.clearInterval(id);
+  }, [active, ms]);
+  return now;
+}
+
+/** Gearbeitete Sekunden inkl. der gerade laufenden Sitzung. */
+export function liveSeconds(task: Pick<Task, "workedSec" | "runningSince">, now: number): number {
+  const running = task.runningSince ? Math.max(0, Math.round((now - Date.parse(task.runningSince)) / 1000)) : 0;
+  return Math.max(0, task.workedSec + running);
+}
+
+/** Stoppuhr-Anzeige: „4:05“ bzw. „1:04:05“. */
+export function formatClock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const p = (n: number) => String(n).padStart(2, "0");
+  return h ? `${h}:${p(m)}:${p(r)}` : `${m}:${p(r)}`;
+}
+
+/** Dauer lesbar: „45 min“, „1 h 20 min“, „unter 1 min“. */
+export function formatWorked(sec: number): string {
+  const min = Math.round(sec / 60);
+  if (sec > 0 && min === 0) return "unter 1 min";
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  if (!h) return `${m} min`;
+  return m ? `${h} h ${m} min` : `${h} h`;
+}
+
+/** Ab wann eine laufende Zeit als „vielleicht vergessen“ gilt. */
+export const FORGOTTEN_AFTER_SEC = 3 * 3600;
+
+/** Lokales Datum (YYYY-MM-DD) eines Zeitpunkts. */
+export function localDateOf(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** Wert für `<input type="datetime-local">` in lokaler Zeit. */
+export function toLocalInput(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${localDateOf(ms)}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}

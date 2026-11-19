@@ -7,10 +7,11 @@
  */
 import { addDays, diffDays, formatShort, fromIso, monthName, weekdayName } from "./dates";
 import type { Category, FactPostponed, FactTask, InsightData, Template } from "./types";
+import { MIN_SESSION_SEC, dailyTimes, estimateRows, weekCompare, workByDay, workByTask, type EstimateRow } from "./workStats";
 
 export type InsightTopic =
   | "rhythmus" | "planung" | "routinen" | "fortschritt" | "aufwand" | "kategorien" | "rekorde" | "gewohnheiten" | "uebersprungen"
-  | "stimmung";
+  | "stimmung" | "zeit";
 
 export const TOPICS: { key: InsightTopic; label: string }[] = [
   { key: "rhythmus", label: "Dein Rhythmus" },
@@ -23,6 +24,7 @@ export const TOPICS: { key: InsightTopic; label: string }[] = [
   { key: "gewohnheiten", label: "Gewohnheiten" },
   { key: "uebersprungen", label: "Übersprungen & verschoben" },
   { key: "stimmung", label: "Stimmung" },
+  { key: "zeit", label: "Zeit & Fokus" },
 ];
 
 export interface Insight {
@@ -99,6 +101,12 @@ interface Ctx {
   categories: Category[];
   templates: Template[];
   missedByTpl: Map<number, string[]>;
+  data: InsightData;
+  /** gearbeitete Sekunden je Tag / je Aufgabe */
+  workDay: Map<string, number>;
+  workTask: Map<number, number>;
+  /** erledigte Aufgaben mit Schätzung und gemessener Zeit (gesamte Zeit) */
+  estimates: EstimateRow[];
 }
 
 function context(data: InsightData, categories: Category[], templates: Template[]): Ctx {
@@ -138,6 +146,10 @@ function context(data: InsightData, categories: Category[], templates: Template[
   return {
     today, firstUse: data.firstUse, start, tasks: data.tasks, planned, postponed, moods, closedDays, calendar, done, timed,
     categories, templates, missedByTpl,
+    data: { ...data, work: data.work ?? [] },
+    workDay: workByDay(data.work ?? []),
+    workTask: workByTask(data.work ?? []),
+    estimates: estimateRows({ ...data, work: data.work ?? [] }, "0000-01-01", today),
   };
 }
 
@@ -1378,6 +1390,189 @@ const moodOverall: Rule = (c) => {
 
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Zeit & Fokus (gemessene Arbeitszeit)
+// ---------------------------------------------------------------------------
+
+const factorText = (f: number) => `${num(f)}×`;
+const minutes = (sec: number) => hours(sec / 60);
+
+const workFactor: Rule = (c) => {
+  if (c.estimates.length < 8) return null;
+  const f = median(c.estimates.map((e) => e.ratio));
+  const hit = c.estimates.filter((e) => e.ratio >= 0.8 && e.ratio <= 1.25).length / c.estimates.length;
+  if (f >= 0.9 && f <= 1.1)
+    return { id: "zeit.faktor", topic: "zeit", title: "Deine Schätzungen sitzen", text: `Typischerweise brauchst du ziemlich genau so lange wie geschätzt (${factorText(f)}). ${pct(hit)} deiner gemessenen Aufgaben lagen innerhalb von ±25 %.`, weight: 0.45 };
+  return f > 1
+    ? { id: "zeit.faktor", topic: "zeit", title: `Du brauchst ${factorText(f)} so lange wie geschätzt`, text: `Über ${int(c.estimates.length)} gemessene Aufgaben hinweg dauert eine Aufgabe typischerweise ${pct(f - 1)} länger als geplant. Ein kleiner Puffer bei der Schätzung macht deine Tage realistischer.`, weight: clamp(0.45 + (f - 1)) }
+    : { id: "zeit.faktor", topic: "zeit", title: "Schneller als gedacht", text: `Deine Aufgaben dauern typischerweise nur ${pct(f)} der geschätzten Zeit. Du darfst dir ruhig mehr zutrauen.`, weight: clamp(0.45 + (1 - f)) };
+};
+
+const workFactorDifficulty: Rule = (c) => {
+  const hard = c.estimates.filter((e) => (e.task.difficulty ?? 0) >= 7).map((e) => e.ratio);
+  const easy = c.estimates.filter((e) => e.task.difficulty !== null && e.task.difficulty <= 3).map((e) => e.ratio);
+  if (hard.length < 4 || easy.length < 4) return null;
+  const h = median(hard);
+  const e = median(easy);
+  if (h / e < 1.25) return null;
+  return { id: "zeit.faktor-schwer", topic: "zeit", title: "Schweres unterschätzt du", text: `Bei schweren Aufgaben (7–10) brauchst du ${factorText(h)} so lange wie geschätzt, bei leichten nur ${factorText(e)}. Plane für schwere Aufgaben mehr Zeit ein.`, weight: clamp(0.4 + (h / e - 1) / 2) };
+};
+
+const workFactorCategory: Rule = (c) => {
+  if (c.estimates.length < 10) return null;
+  const overall = median(c.estimates.map((e) => e.ratio));
+  const by = new Map<number, number[]>();
+  for (const e of c.estimates) if (e.task.categoryId !== null) by.set(e.task.categoryId, [...(by.get(e.task.categoryId) ?? []), e.ratio]);
+  const rows = [...by].filter(([, xs]) => xs.length >= 4).map(([id, xs]) => ({ id, f: median(xs), n: xs.length }));
+  const worst = rows.sort((a, b) => b.f - a.f)[0];
+  if (!worst || worst.f < 1.3 || worst.f - overall < 0.2) return null;
+  const name = c.categories.find((x) => x.id === worst.id)?.name;
+  if (!name) return null;
+  return { id: `zeit.faktor-kategorie.${worst.id}`, topic: "zeit", title: `${name}: ${factorText(worst.f)} so lange`, text: `Bei Aufgaben aus ${name} verschätzt du dich am meisten – sie dauern typischerweise ${pct(worst.f - 1)} länger als geplant (über alle Kategorien: ${factorText(overall)}).`, weight: clamp(0.4 + (worst.f - overall) / 2) };
+};
+
+const workShortVsLong: Rule = (c) => {
+  const short = c.estimates.filter((e) => e.estimateSec <= 30 * 60).map((e) => e.ratio);
+  const long = c.estimates.filter((e) => e.estimateSec >= 90 * 60).map((e) => e.ratio);
+  if (short.length < 5 || long.length < 5) return null;
+  const s = median(short);
+  const l = median(long);
+  if (Math.abs(s - l) < 0.25) return null;
+  return s > l
+    ? { id: "zeit.kurz-lang", topic: "zeit", title: "Kleinkram dauert länger als gedacht", text: `Kurze Aufgaben (bis 30 Minuten geschätzt) brauchen bei dir ${factorText(s)} so lange, große (ab 1,5 Stunden) dagegen ${factorText(l)}. Die kleinen Dinge summieren sich.`, weight: clamp(0.4 + (s - l) / 2) }
+    : { id: "zeit.kurz-lang", topic: "zeit", title: "Große Aufgaben sprengen den Plan", text: `Große Aufgaben (ab 1,5 Stunden geschätzt) dauern bei dir ${factorText(l)} so lange, kurze nur ${factorText(s)}. Große Brocken in Teile zu zerlegen, macht sie planbarer.`, weight: clamp(0.4 + (l - s) / 2) };
+};
+
+const workPeak: Rule = (c) => {
+  const byHour = Array(24).fill(0);
+  let total = 0;
+  for (const w of c.data.work) {
+    if (w.manual) continue;
+    const start = new Date(w.start).getTime();
+    const end = w.end ? new Date(w.end).getTime() : Date.now();
+    for (let t = start; t < end; ) {
+      const d = new Date(t);
+      const next = Math.min(new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() + 1).getTime(), end);
+      byHour[d.getHours()] += (next - t) / 1000;
+      total += (next - t) / 1000;
+      t = next;
+    }
+  }
+  if (total < 10 * 3600) return null;
+  let best = 0;
+  let at = 0;
+  for (let h = 0; h <= 21; h++) {
+    const v = byHour[h] + byHour[h + 1] + byHour[h + 2];
+    if (v > best) [best, at] = [v, h];
+  }
+  const share = best / total;
+  if (share < 0.3) return null;
+  return { id: "zeit.kernzeit", topic: "zeit", title: `Deine Kernzeit: ${at}–${at + 3} Uhr`, text: `${pct(share)} deiner gemessenen Arbeitszeit fallen in diese drei Stunden. Schwere Aufgaben sind dort gut aufgehoben.`, weight: clamp(0.35 + share) };
+};
+
+const workSessions: Rule = (c) => {
+  const s = c.data.work.filter((w) => !w.manual && w.seconds >= MIN_SESSION_SEC);
+  if (s.length < 10) return null;
+  const avg = mean(s.map((w) => w.seconds));
+  const longest = s.reduce((a, b) => (b.seconds > a.seconds ? b : a));
+  const title = c.tasks.find((t) => t.id === longest.taskId)?.title;
+  return { id: "zeit.sitzungen", topic: "zeit", title: `Ø Fokus-Sitzung: ${minutes(avg)}`, text: `Über ${int(s.length)} Sitzungen arbeitest du im Schnitt ${minutes(avg)} am Stück. Deine längste: ${minutes(longest.seconds)}${title ? ` an ${q(title)}` : ""}.`, weight: 0.35 };
+};
+
+const workInterrupt: Rule = (c) => {
+  const sessions = new Map<number, number>();
+  for (const w of c.data.work) if (!w.manual && w.seconds >= MIN_SESSION_SEC) sessions.set(w.taskId, (sessions.get(w.taskId) ?? 0) + 1);
+  const one = c.estimates.filter((e) => sessions.get(e.task.id) === 1).map((e) => e.ratio);
+  const many = c.estimates.filter((e) => (sessions.get(e.task.id) ?? 0) >= 2).map((e) => e.ratio);
+  if (one.length < 5 || many.length < 5) return null;
+  const a = median(one);
+  const b = median(many);
+  if (b / a < 1.2) return null;
+  return { id: "zeit.unterbrechung", topic: "zeit", title: "Unterbrechen kostet Zeit", text: `Aufgaben, die du in einem Rutsch erledigst, brauchen ${factorText(a)} so lange wie geschätzt – unterbrochene ${factorText(b)}. Am Stück arbeiten lohnt sich.`, weight: clamp(0.4 + (b / a - 1) / 2) };
+};
+
+const workFollowThrough: Rule = (c) => {
+  // abgeschlossen = erledigt, übersprungen oder an einem vergangenen Tag liegen geblieben
+  const closed = c.tasks.filter(
+    (t) => (c.workTask.get(t.id) ?? 0) >= MIN_SESSION_SEC && (t.done || t.skipped || (t.date !== null && t.date < c.today)),
+  );
+  if (closed.length < 10) return null;
+  const done = closed.filter((t) => t.done).length / closed.length;
+  if (done < 0.75) return { id: "zeit.durchziehen", topic: "zeit", title: "Angefangen, nicht beendet", text: `Von den Aufgaben, an denen du gearbeitet hast, hast du ${pct(done)} abgeschlossen. Der Rest blieb liegen oder wurde übersprungen.`, weight: clamp(0.4 + (0.75 - done)) };
+  return { id: "zeit.durchziehen", topic: "zeit", title: "Was du anfängst, ziehst du durch", text: `${pct(done)} der Aufgaben, an denen du gearbeitet hast, hast du auch abgeschlossen.`, weight: clamp(0.25 + (done - 0.75)) };
+};
+
+const workWeek: Rule = (c) => {
+  // nur die Arbeitszeit wird verglichen – Tageszahlen braucht es dafür nicht
+  const w = weekCompare([], c.data.work, c.today);
+  if (w.span < 3 || w.previous.workSec < 3600 || w.current.workSec < 1800) return null;
+  const change = w.current.workSec / w.previous.workSec - 1;
+  if (Math.abs(change) < 0.25) return null;
+  return { id: "zeit.woche", topic: "zeit", title: change > 0 ? `${pct(change)} mehr gearbeitet` : `${pct(-change)} weniger gearbeitet`, text: `Diese Woche bisher ${minutes(w.current.workSec)} – an denselben Tagen der Vorwoche waren es ${minutes(w.previous.workSec)}.`, weight: clamp(0.3 + Math.abs(change) / 2) };
+};
+
+const workMood: Rule = (c) => {
+  const rows = [...c.moods].filter(([d]) => (c.workDay.get(d) ?? 0) >= 600).map(([d, m]) => ({ m, w: c.workDay.get(d)! }));
+  if (rows.length < 10) return null;
+  const med = median(rows.map((r) => r.w));
+  const hi = rows.filter((r) => r.w > med).map((r) => r.m);
+  const lo = rows.filter((r) => r.w <= med).map((r) => r.m);
+  if (hi.length < 4 || lo.length < 4) return null;
+  const a = mean(hi);
+  const b = mean(lo);
+  if (Math.abs(a - b) < 0.3) return null;
+  return a > b
+    ? { id: "zeit.stimmung", topic: "zeit", title: "Arbeit hebt deine Stimmung", text: `An Tagen mit mehr als ${minutes(med)} Arbeit liegt deine Stimmung bei Ø ${num(a)}, an Tagen mit weniger bei Ø ${num(b)}.`, weight: clamp(0.4 + (a - b) / 3) }
+    : { id: "zeit.stimmung", topic: "zeit", title: "Lange Arbeitstage drücken die Stimmung", text: `An Tagen mit mehr als ${minutes(med)} Arbeit liegt deine Stimmung bei Ø ${num(a)}, an kürzeren bei Ø ${num(b)}.`, weight: clamp(0.4 + (b - a) / 3) };
+};
+
+const workOverplan: Rule = (c) => {
+  const rows: { planned: number; worked: number }[] = [];
+  for (const [d, items] of c.closedDays) {
+    const worked = (c.workDay.get(d) ?? 0) / 60;
+    const planned = sum(items.map((i) => i.task?.duration ?? 0));
+    if (worked >= 10 && planned > 0) rows.push({ planned, worked });
+  }
+  if (rows.length < 7) return null;
+  const over = rows.filter((r) => r.planned >= r.worked * 1.5 && r.planned - r.worked >= 60).length;
+  const share = over / rows.length;
+  if (share < 0.35) return null;
+  return { id: "zeit.ueberplant", topic: "zeit", title: "Du nimmst dir oft zu viel vor", text: `An ${int(over)} von ${int(rows.length)} Tagen mit gemessener Zeit war deutlich mehr geplant, als du gearbeitet hast (im Schnitt ${hours(mean(rows.map((r) => r.planned)))} geplant, ${hours(mean(rows.map((r) => r.worked)))} gearbeitet).`, weight: clamp(0.4 + share / 2) };
+};
+
+const workRoutineTrend: Rule = (c) =>
+  dailyTimes(c.data, "0000-01-01", c.today)
+    .filter((d) => d.trend !== null && Math.abs(d.trend) >= 0.2)
+    .flatMap((d) => {
+      const tpl = c.templates.find((t) => t.id === d.templateId);
+      if (!tpl) return [];
+      return [{
+        id: `zeit.routine.${tpl.id}`,
+        topic: "zeit" as const,
+        title: `${tpl.title} dauert ${d.trend! > 0 ? "länger" : "kürzer"}`,
+        text: `Zuletzt brauchst du für ${q(tpl.title)} ${pct(Math.abs(d.trend!))} ${d.trend! > 0 ? "mehr" : "weniger"} Zeit als anfangs – im Schnitt ${minutes(d.avgSec)}.`,
+        weight: clamp(0.3 + Math.abs(d.trend!) / 2),
+      }];
+    });
+
+const workWeekday: Rule = (c) => {
+  const dates = [...c.workDay.keys()].sort();
+  if (dates.length < 14) return null;
+  const totals = Array(7).fill(0);
+  const counts = Array(7).fill(0);
+  for (let d = dates[0]; d < c.today; d = addDays(d, 1)) {
+    totals[wdIndex(d)] += c.workDay.get(d) ?? 0;
+    counts[wdIndex(d)]++;
+  }
+  const avg = totals.map((t, i) => (counts[i] ? t / counts[i] : 0));
+  const overall = mean(avg);
+  if (!overall) return null;
+  const max = avg.indexOf(Math.max(...avg));
+  const diff = avg[max] / overall - 1;
+  if (diff < 0.25) return null;
+  return { id: "zeit.wochentag", topic: "zeit", title: `${WD_PL[max][0].toUpperCase() + WD_PL[max].slice(1)} arbeitest du am meisten`, text: `Im Schnitt ${minutes(avg[max])} – ${pct(diff)} mehr als an einem durchschnittlichen Tag.`, weight: clamp(0.3 + diff / 2) };
+};
+
 const RULES: Rule[] = [
   busiestWeekday, weekdayRate, chronotype, peakHour, dayStart, dayEnd, weekendVsWeekday, lunchDip, nightOwl, mondayFriday,
   sweetSpot, overloadMinutes, planningHorizon, aheadVsSpontaneous, plannedPerDay, estimates,
@@ -1391,6 +1586,8 @@ const RULES: Rule[] = [
   skipVsForgot, skipTiming, skipTrend,
   postponeClassic, postponeLaterDone, postponeChain, postponeWeekday, postponeVsSkip, postponeTarget,
   moodQuote, moodWeekday, moodLoad, moodRoutine, moodTrend, moodBounce, moodOverall,
+  workFactor, workFactorDifficulty, workFactorCategory, workShortVsLong, workPeak, workSessions, workInterrupt,
+  workFollowThrough, workWeek, workMood, workOverplan, workRoutineTrend, workWeekday,
 ];
 
 /** Alle Erkenntnisse, die sich aus den vorhandenen Daten ableiten lassen. */

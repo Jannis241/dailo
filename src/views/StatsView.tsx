@@ -1,6 +1,6 @@
 import { CalendarRange, CheckCheck, Flame, Repeat, ShieldCheck, SkipForward, Smile, Sparkles, Target, Timer, Trophy } from "lucide-react";
 import { generateInsights } from "../lib/insights";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import { BarList, CHART, ColumnChart, Heatmap, Legend, type Column } from "../components/charts";
 import { formatDuration } from "../components/Effort";
 import { InsightsPanel } from "../components/InsightsPanel";
@@ -15,7 +15,11 @@ import {
 import { MOODS, moodOf } from "../lib/mood";
 import { SKIP_REASONS } from "../lib/skip";
 import { useLive, useStore } from "../lib/store";
-import type { Stats } from "../lib/types";
+import { Card, Empty, MiniStat, SectionTitle, SubTitle, Tile } from "../components/StatsParts";
+import type { InsightData, Stats } from "../lib/types";
+import { formatWorked } from "../lib/work";
+import { dailyTimes, type DailyTime } from "../lib/workStats";
+import { LeadAndRecords, WeekCompareCard, WorkSection } from "./StatsWork";
 
 function readRange(): Range {
   try {
@@ -85,12 +89,16 @@ export function StatsView() {
         </div>
         {from && <span className="text-[12px] text-ink-3">{formatShort(from)} – heute</span>}
       </div>
-      {base && stats && from ? <StatsBody all={base} stats={stats} from={from} /> : <div className="min-h-[400px]" />}
+      {base && stats && from && insightData ? (
+        <StatsBody all={base} stats={stats} from={from} data={insightData} />
+      ) : (
+        <div className="min-h-[400px]" />
+      )}
     </Page>
   );
 }
 
-function StatsBody({ all, stats, from }: { all: Stats; stats: Stats; from: string }) {
+function StatsBody({ all, stats, from, data }: { all: Stats; stats: Stats; from: string; data: InsightData }) {
   const categories = useStore((s) => s.categories);
   const today = stats.today;
   const catName = (id: number | null) => categories.find((c) => c.id === id)?.name ?? "Ohne Kategorie";
@@ -166,6 +174,8 @@ function StatsBody({ all, stats, from }: { all: Stats; stats: Stats; from: strin
         <Tile icon={<CheckCheck size={14} />} label="Unteraufgaben" value={stats.subtasksDone.toLocaleString("de-DE")} sub="abgehakt" />
       </div>
 
+      <WeekCompareCard all={all} data={data} />
+
       <History stats={stats} from={from} />
 
       <Card className="p-5">
@@ -174,6 +184,8 @@ function StatsBody({ all, stats, from }: { all: Stats; stats: Stats; from: strin
           <Heatmap weeks={heatmap(all.days, today, all.firstUse)} today={today} />
         </div>
       </Card>
+
+      <WorkSection stats={stats} data={data} from={from} />
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Weekdays stats={stats} from={from} />
@@ -227,7 +239,9 @@ function StatsBody({ all, stats, from }: { all: Stats; stats: Stats; from: strin
 
       {all.days.some((d) => d.mood) && <Mood stats={stats} from={from} />}
 
-      {stats.templates.length > 0 && <Dailies stats={stats} />}
+      {stats.templates.length > 0 && <Dailies stats={stats} times={dailyTimes(data, from, today)} />}
+
+      <LeadAndRecords all={all} data={data} from={from} />
 
       <div className="grid grid-cols-3 gap-3">
         <Tile label="Allgemeine Aufgaben offen" value={all.generalOpen} sub={`${stats.generalDone} im Zeitraum erledigt`} />
@@ -371,7 +385,8 @@ function Upcoming({ all }: { all: Stats }) {
   );
 }
 
-function Dailies({ stats }: { stats: Stats }) {
+function Dailies({ stats, times }: { stats: Stats; times: DailyTime[] }) {
+  const timeOf = new Map(times.map((t) => [t.templateId, t]));
   const rows = [...stats.templates].sort((a, b) => Number(b.active) - Number(a.active) || b.currentStreak - a.currentStreak);
   return (
     <Card className="p-5">
@@ -381,12 +396,19 @@ function Dailies({ stats }: { stats: Stats }) {
           const total = t.done + t.missed + t.skipped;
           const q = total ? t.done / total : null;
           return (
-            <div key={t.templateId} className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-1.5 py-2.5 sm:grid-cols-[minmax(0,1fr)_160px_auto] ${t.active ? "" : "opacity-55"}`}>
+            <div key={t.templateId} className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-1.5 py-2.5 sm:grid-cols-[minmax(0,1fr)_160px_64px] ${t.active ? "" : "opacity-55"}`}>
               <div className="min-w-0">
                 <div className="truncate text-[13px] text-ink">{t.title}</div>
                 <div className="text-[11.5px] text-ink-3">
                   {t.done} von {total} Tagen
                   {t.skipped > 0 && ` · ${t.skipped}× bewusst ausgelassen`}
+                  {timeOf.get(t.templateId) && (
+                    <span title={`Gemessen an ${timeOf.get(t.templateId)!.n} Tagen`}>
+                      {` · Ø ${formatWorked(timeOf.get(t.templateId)!.avgSec)}`}
+                      {timeOf.get(t.templateId)!.trend !== null && Math.abs(timeOf.get(t.templateId)!.trend!) >= 0.1 &&
+                        ` (${timeOf.get(t.templateId)!.trend! > 0 ? "länger" : "kürzer"} geworden: ${timeOf.get(t.templateId)!.trend! > 0 ? "+" : "−"}${pct(Math.abs(timeOf.get(t.templateId)!.trend!))})`}
+                    </span>
+                  )}
                   {!t.active && " · pausiert"}
                 </div>
               </div>
@@ -396,7 +418,7 @@ function Dailies({ stats }: { stats: Stats }) {
                 </div>
                 <span className="tabular w-10 text-right text-[12px] text-ink-2">{q === null ? "–" : pct(q)}</span>
               </div>
-              <div className="row-start-1 flex items-center gap-1 text-[12px] text-ink-2 sm:col-start-3" title={`Rekord: ${t.bestStreak} Tage`}>
+              <div className="row-start-1 flex items-center justify-end gap-1 text-[12px] text-ink-2 sm:col-start-3" title={`Rekord: ${t.bestStreak} Tage`}>
                 <Flame size={13} className={t.currentStreak ? "text-accent-text" : "text-ink-3"} />
                 <span className="tabular font-medium text-ink">{t.currentStreak}</span>
                 <span className="text-ink-3">/ {t.bestStreak}</span>
@@ -535,59 +557,3 @@ function Mood({ stats, from }: { stats: Stats; from: string }) {
   );
 }
 
-function MiniStat({ value, label }: { value: ReactNode; label: string }) {
-  return (
-    <div>
-      <div className="text-[22px] font-semibold leading-tight tracking-[-0.02em] text-ink">{value}</div>
-      <div className="text-[12px] text-ink-3">{label}</div>
-    </div>
-  );
-}
-
-function SubTitle({ children }: { children: ReactNode }) {
-  return <div className="mb-2.5 text-[11px] font-medium uppercase tracking-[0.06em] text-ink-3">{children}</div>;
-}
-
-function Card({ children, className = "", ...rest }: { children: ReactNode; className?: string; "data-testid"?: string }) {
-  return (
-    <div className={`rounded-xl border border-line bg-surface shadow-card ${className}`} {...rest}>
-      {children}
-    </div>
-  );
-}
-
-function SectionTitle({ children, sub, icon }: { children: ReactNode; sub?: string; icon?: ReactNode }) {
-  return (
-    <div>
-      <h2 className="flex items-center gap-2 text-[14px] font-semibold text-ink">
-        {icon && <span className="text-accent-text">{icon}</span>}
-        {children}
-      </h2>
-      {sub && <p className="mt-0.5 text-[12px] text-ink-3">{sub}</p>}
-    </div>
-  );
-}
-
-function Tile({
-  label, value, sub, icon, hint, meter,
-}: { label: string; value: ReactNode; sub?: string; icon?: ReactNode; hint?: string; meter?: number }) {
-  return (
-    <Card className="p-4">
-      <div className="flex items-center gap-1.5 text-[12px] text-ink-2" title={hint}>
-        {icon && <span className="text-ink-3">{icon}</span>}
-        <span className="truncate">{label}</span>
-      </div>
-      <div className="mt-1.5 text-[24px] font-semibold leading-tight tracking-[-0.02em] text-ink">{value}</div>
-      {meter !== undefined && (
-        <div className="mt-2 h-1.5 rounded-full bg-surface-2">
-          <div className="h-1.5 rounded-full bg-[var(--chart-1)]" style={{ width: `${Math.round(meter * 100)}%` }} />
-        </div>
-      )}
-      {sub && <div className="mt-1 truncate text-[11.5px] text-ink-3">{sub}</div>}
-    </Card>
-  );
-}
-
-function Empty({ children }: { children: ReactNode }) {
-  return <div className="grid min-h-[140px] place-items-center px-6 text-center text-[12.5px] text-ink-3">{children}</div>;
-}

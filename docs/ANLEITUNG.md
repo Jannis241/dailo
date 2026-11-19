@@ -38,12 +38,29 @@ Voraussetzung: macOS 11 (Big Sur) oder neuer – Apple-Chip (M1 und neuer) und I
 
 - **Anlegen:** Titel ins Feld oben tippen → **Enter**. Das Etikett-Symbol rechts im Feld wählt eine Kategorie für neue Aufgaben.
 - **Abhaken:** Kreis links anklicken. Erledigte Aufgaben wandern in den einklappbaren Bereich **Erledigt**.
+  - Hakst du eine Aufgabe in **„Offen von früheren Tagen“** ab, zählt sie **heute** als erledigt: Sie kommt auf heute, ihr ursprünglicher Tag zählt sie als verschoben (also ehrlich als dort nicht geschafft).
+  - Hakst du eine Aufgabe an einem **zukünftigen Tag** ab (vorgearbeitet), kommt sie ebenfalls auf heute und zählt heute. Umplanen in der Zukunft zählt nicht als Verschiebung.
+  - Hakst du in der Wochenübersicht direkt an einem **vergangenen Tag** ab, zählt sie an diesem Tag – zum Nachtragen, wenn du sie damals erledigt, aber vergessen hast abzuhaken.
+  - In beiden ersten Fällen erscheint eine Meldung mit **Rückgängig**.
 - **Aufklappen:** Aufgabe anklicken. Dort bearbeitest du Titel, **Notizen**, **Unteraufgaben** (eigene Haken, per Ziehen sortierbar, Klick auf den Text zum Umbenennen), **Aufwand** und **Kategorie**.
 - **Aufwand (optional):** Schwierigkeit 1–10 und geschätzte Dauer (Schnellwahl oder eigene Minuten). Erneutes Klicken auf den gewählten Wert entfernt ihn. Über jeder Liste steht die Summe der geschätzten Zeit.
 - **Sortieren:** Rechts über der Liste – *Manuell*, *Kürzeste/Längste zuerst*, *Leichteste/Schwerste zuerst*, *Nach Kategorie*. Aufgaben ohne Angabe stehen am Ende. Die Einstellung gilt für alle Listen. Ziehen geht auch bei einer automatischen Sortierung: Dann wird die gerade angezeigte Reihenfolge in allen Listen zu deiner eigenen, nur die gezogene Aufgabe wandert an ihren neuen Platz, und die Sortierung steht danach auf „Manuell“.
 - **Reihenfolge:** Aufgabe mit der Maus nach oben/unten ziehen.
-- **Menü `…`** (erscheint beim Darüberfahren): Verschieben, Überspringen, Löschen. Die Kategorie wählst du in der aufgeklappten Aufgabe.
+- **Menü `…`** (erscheint beim Darüberfahren): Starten/Pausieren, Verschieben, Überspringen, Löschen. Die Kategorie wählst du in der aufgeklappten Aufgabe.
 - **Löschen:** über das Menü. Unten erscheint **Rückgängig** – damit lässt sich jede gelöschte Aufgabe zurückholen.
+
+### In Arbeit & Zeitmessung
+
+Markiere, woran du gerade arbeitest – das trennt das Jetzt vom Rest und misst nebenbei, wie lange du wirklich brauchst.
+
+- **Starten:** ▶ in der Zeile (erscheint beim Darüberfahren) oder `…` → *Starten*. Die Aufgabe steht dann oben im Bereich **In Arbeit**, die Zeit läuft (bei geschätzter Dauer z. B. „12:30 / 45 min“). In der Seitenleiste zeigt ein kleiner Hinweis, woran du arbeitest – ein Klick springt dorthin.
+- **Immer nur eine Aufgabe** ist in Arbeit. Startest du eine andere, geht die bisherige zurück in die offenen Aufgaben; ihre Zeit bleibt gespeichert.
+- **Pause** (⏸ oder `…` → *Pausieren*) hält die Zeit an, die Aufgabe bleibt oben. **Weiter** setzt fort. `…` → *Nicht mehr in Arbeit* legt sie zurück in die Liste.
+- **Abhaken** hält die Zeit automatisch an. Auch Überspringen, Löschen oder Verschieben auf einen anderen Tag beenden „In Arbeit“.
+- **Welche Aufgaben?** Aufgaben von heute (auch Daily Aufgaben) und allgemeine Aufgaben. Eine Aufgabe aus „Offen von früheren Tagen“ kommt beim Starten auf heute (der alte Tag zählt sie als verschoben). Bei einer Aufgabe eines zukünftigen Tages fragt Dailo, ob sie auf heute soll.
+- **Vergessen anzuhalten?** Die Zeit läuft auch weiter, wenn Dailo geschlossen ist. Läuft sie länger als 3 Stunden oder über Mitternacht, fragt Dailo nach: *Stimmt so, weiterlaufen* oder das tatsächliche Ende eintragen (*Ende übernehmen*, danach ist die Aufgabe pausiert).
+- **Nachtragen & korrigieren:** In der aufgeklappten Aufgabe steht unter *Gearbeitete Zeit* die bisherige Zeit (mit Vergleich zur Schätzung). *Nachtragen* bzw. *Korrigieren* nimmt Minuten („90“) oder Stunden:Minuten („1:30“) an. Gemessene Sitzungen bleiben dabei erhalten; gespeichert wird nur die Differenz.
+- In der Statistik zählt Arbeitszeit an dem Tag und zu der Uhrzeit, an dem du tatsächlich gearbeitet hast. Der Vergleich *Schätzung vs. Realität* nutzt die gesamte Zeit einer Aufgabe.
 
 ### Überspringen – bewusst nicht gemacht
 
@@ -92,7 +109,7 @@ Was du dir für einen Tag vorgenommen hast und dann auf später schiebst, hast d
 
 ### Unerledigtes von früheren Tagen
 
-Normale Aufgaben bleiben an ihrem Tag. In **Heute** erscheint oben dezent „Offen von früheren Tagen“ – mit **Auf heute** (einzeln) oder **Alle auf heute**. Was du nicht mehr machen willst, räumst du mit **Alle überspringen** (oder einzeln über `…` → *Überspringen*) auf. Rückgängig ist jeweils möglich.
+Normale Aufgaben bleiben an ihrem Tag. In **Heute** erscheint oben dezent „Offen von früheren Tagen“ – mit **Auf heute** (einzeln) oder **Alle auf heute**. Was du nicht mehr machen willst, räumst du mit **Alle überspringen** (oder einzeln über `…` → *Überspringen*) auf. Rückgängig ist jeweils möglich. Hakst du hier eine Aufgabe ab, zählt sie heute als erledigt (siehe *Abhaken*).
 
 ### Tastaturkürzel
 
@@ -113,9 +130,14 @@ Oben wählst du den Zeitraum (7 Tage bis Gesamt). Serien gelten immer über die 
 - **Erfüllungsquote:** erledigt ÷ geplant über abgeschlossene Tage. Geplant = Aufgaben des Tages + verpasste Dailys + von dort weg verschobene Aufgaben; Übersprungenes und Verschobenes zählen also als nicht geschafft.
 - **Übersprungen & verschoben:** wie viel übersprungen und verschoben wurde, Anteil am Geplanten, wie viel Verschobenes später doch erledigt wurde, Gründe fürs Überspringen, Kategorien und die am häufigsten nicht gemachten Aufgaben. Verlauf und Wochentage zeigen *erledigt · übersprungen/verschoben · offen geblieben* getrennt (Details im Tooltip), die Daily-Tabelle nennt bewusst ausgelassene Tage.
 - **Stimmung:** Durchschnitt, Verteilung und deine Erfüllungsquote an guten im Vergleich zu schlechten Tagen.
-- Dazu: Verlauf, Aktivitätskalender der letzten 12 Monate, Belastung je Wochentag, Tageszeit beim Abhaken, Kategorien, Schwierigkeit, Quote und Serie je Daily Aufgabe und ein Ausblick auf die nächsten 14 Tage. Über jede Säule fahren zeigt die genauen Werte.
+- **Wochenvergleich:** diese Woche (Montag bis heute) gegenüber denselben Tagen der Vorwoche – erledigt, Erfüllungsquote, Arbeitszeit, nicht geschafft.
+- **Arbeitszeit** (aus „In Arbeit“): gearbeitete Stunden im Verlauf, Ø pro Arbeitstag, Anzahl und Länge der Fokus-Sitzungen (ab 1 Minute), Aufteilung nach Kategorie, Arbeitszeit nach Uhrzeit (mit deiner Kernzeit) und je Wochentag sowie wie oft du eine Aufgabe unterbrichst.
+- **Schätzung vs. Realität:** für erledigte Aufgaben mit geschätzter Dauer und gemessener Zeit – wie lange du typischerweise im Verhältnis zur Schätzung brauchst (Median, z. B. „1,3×“), wie oft du gut schätzt (±25 %), aufgeteilt nach Schwierigkeit und Kategorie, und welche Aufgaben am stärksten unterschätzt wurden. Darunter **Planung vs. Arbeit:** geplante gegenüber tatsächlich gearbeiteter Zeit an Tagen, an denen du Zeit gemessen hast.
+- **Liegezeit:** wie lange Aufgaben vom Anlegen bis zum Erledigen brauchen (typisch, Anteil am selben Tag, allgemeine Aufgaben) und welche offenen am längsten warten.
+- **Persönliche Rekorde:** meiste Aufgaben an einem Tag und in einer Woche, meiste Arbeitszeit an einem Tag, längste Fokus-Sitzung.
+- Dazu: Verlauf, Aktivitätskalender der letzten 12 Monate, Belastung je Wochentag, Tageszeit beim Abhaken, Kategorien, Schwierigkeit, Quote, Serie und Ø Zeit (mit Trend) je Daily Aufgabe und ein Ausblick auf die nächsten 14 Tage. Über jede Säule fahren zeigt die genauen Werte.
 
-**Erkenntnisse:** Ganz oben steht der *Fakt des Tages* – jeden Tag ein anderer, bevorzugt einer, den du länger nicht gesehen hast. *Neuer Fakt* zeigt sofort den nächsten, *Alle Erkenntnisse anzeigen* listet alles, was Dailo erkennt, nach Themen (Rhythmus, Planung, Routinen, Entwicklung, Aufwand, Kategorien, Rekorde, Gewohnheiten, Übersprungen & verschoben, Stimmung); neu erkannte sind markiert. Beispiele: „Lange Aufgaben überspringst du dreimal so oft“, „Meistens fehlt die Zeit“, „Am häufigsten aufgeschoben: Bericht schreiben“, „Aufgeschoben ist nicht aufgehoben“ (wie viel Verschobenes du später erledigst), „Freitags schiebst du am meisten auf“, „Gute Tage, starke Tage“, „Mit Sport geht's dir besser“ oder „Volle Tage drücken die Stimmung“. Grundlage sind rund 75 feste Rechenregeln (`src/lib/insights.ts`), die nur dann etwas sagen, wenn genug Daten vorliegen und der Effekt deutlich ist. Keine KI, kein Internet – alles wird beim Öffnen der Statistik lokal berechnet. Gespeichert werden dafür keine zusätzlichen Daten, nur welche Kennungen (z. B. `rhythmus.chronotyp`) schon angezeigt wurden.
+**Erkenntnisse:** Ganz oben steht der *Fakt des Tages* – jeden Tag ein anderer, bevorzugt einer, den du länger nicht gesehen hast. *Neuer Fakt* zeigt sofort den nächsten, *Alle Erkenntnisse anzeigen* listet alles, was Dailo erkennt, nach Themen (Rhythmus, Planung, Routinen, Entwicklung, Aufwand, Kategorien, Rekorde, Gewohnheiten, Übersprungen & verschoben, Stimmung, Zeit & Fokus); neu erkannte sind markiert. Beispiele: „Lange Aufgaben überspringst du dreimal so oft“, „Meistens fehlt die Zeit“, „Am häufigsten aufgeschoben: Bericht schreiben“, „Aufgeschoben ist nicht aufgehoben“ (wie viel Verschobenes du später erledigst), „Freitags schiebst du am meisten auf“, „Gute Tage, starke Tage“, „Mit Sport geht's dir besser“, „Volle Tage drücken die Stimmung“, „Du brauchst 1,3× so lange wie geschätzt“, „Schweres unterschätzt du“, „Deine Kernzeit: 9–12 Uhr“, „Unterbrechen kostet Zeit“ oder „Du nimmst dir oft zu viel vor“. Grundlage sind rund 90 feste Rechenregeln (`src/lib/insights.ts`), die nur dann etwas sagen, wenn genug Daten vorliegen und der Effekt deutlich ist. Keine KI, kein Internet – alles wird beim Öffnen der Statistik lokal berechnet. Gespeichert werden dafür keine zusätzlichen Daten, nur welche Kennungen (z. B. `rhythmus.chronotyp`) schon angezeigt wurden.
 
 ---
 
@@ -138,7 +160,7 @@ Es werden keinerlei Daten ins Internet übertragen. Dailo funktioniert vollstän
 
 **Verlauf aufbewahren:** *Für immer* (Standard), *1 Jahr*, *6 Monate* oder *3 Monate*. Bei kürzeren Zeiträumen werden ältere erledigte und übersprungene Aufgaben, Statistik-Einträge (auch Verschiebungen) und Tagesnotizen samt Stimmung automatisch gelöscht – vorher zeigt Dailo an, wie viele es sind. Offene Aufgaben und Notizen für zukünftige Tage werden nie gelöscht.
 
-**Was wird gespeichert?** Nur, was du eingibst (inkl. Tagesnotizen und Stimmung), plus der Zeitpunkt des Abhakens bzw. Überspringens (mit dem freiwilligen Grund), von welchem Tag eine Aufgabe weg verschoben wurde und welche Daily Aufgaben verpasst wurden (Titel + Datum, für Quoten und Serien). Gelöschte Inhalte werden in der Datenbankdatei überschrieben (`secure_delete`). Keine Internetverbindung, kein Tracking.
+**Was wird gespeichert?** Nur, was du eingibst (inkl. Tagesnotizen und Stimmung), plus der Zeitpunkt des Abhakens bzw. Überspringens (mit dem freiwilligen Grund), Beginn und Ende deiner Arbeitssitzungen (nur wenn du „In Arbeit“ nutzt), von welchem Tag eine Aufgabe weg verschoben wurde und welche Daily Aufgaben verpasst wurden (Titel + Datum, für Quoten und Serien). Gelöschte Inhalte werden in der Datenbankdatei überschrieben (`secure_delete`). Keine Internetverbindung, kein Tracking.
 
 **Speicherbedarf (gemessen):** Selbst bei 15 Aufgaben pro Tag mit Notizen und Unteraufgaben wächst die Datenbank um etwa 2 MB pro Jahr (10 Jahre ≈ 20 MB). Jede Sicherung ist eine vollständige Kopie, 14 Sicherungen nach einem Jahr also ≈ 30 MB.
 
