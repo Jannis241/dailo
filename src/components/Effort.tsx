@@ -1,4 +1,4 @@
-import { Gauge, Timer } from "lucide-react";
+import { Clock, Gauge } from "lucide-react";
 import { useEffect, useState } from "react";
 
 export function difficultyLabel(n: number): string {
@@ -21,7 +21,7 @@ export function EffortMeta({ difficulty, durationMin }: { difficulty: number | n
     <>
       {durationMin !== null && (
         <span className="tabular inline-flex items-center gap-1" title="Geschätzte Dauer">
-          <Timer size={12} />
+          <Clock size={12} />
           {formatDuration(durationMin)}
         </span>
       )}

@@ -1,4 +1,4 @@
-import { CalendarRange, CheckCheck, Flame, Repeat, ShieldCheck, SkipForward, Smile, Sparkles, Target, Timer, Trophy } from "lucide-react";
+import { CalendarRange, CheckCheck, Clock, Flame, Repeat, ShieldCheck, SkipForward, Smile, Sparkles, Target, Trophy } from "lucide-react";
 import { generateInsights } from "../lib/insights";
 import { useMemo, useState } from "react";
 import { BarList, CHART, ColumnChart, Heatmap, Legend, MoodCalendar, type Column } from "../components/charts";
@@ -171,7 +171,7 @@ function StatsBody({ all, stats, from, data }: { all: Stats; stats: Stats; from:
         />
         <Tile icon={<Sparkles size={14} />} label="Ø pro Tag" value={num(sum.avgPerDay)} sub={`${num(sum.avgPerActiveDay)} an aktiven Tagen`} />
         <Tile icon={<CalendarRange size={14} />} label="Aktive Tage" value={sum.activeDays} sub={`von ${sum.calendarDays} Tagen`} />
-        <Tile icon={<Timer size={14} />} label="Erledigte Zeit" value={sum.minutesDone ? formatHours(sum.minutesDone) : "–"} sub="laut Schätzungen" />
+        <Tile icon={<Clock size={14} />} label="Erledigte Zeit" value={sum.minutesDone ? formatHours(sum.minutesDone) : "–"} sub="laut Schätzungen" />
         <Tile icon={<Trophy size={14} />} label="Perfekte Tage" value={sum.perfectDays} sub="alles geschafft" />
         <Tile icon={<Flame size={14} />} label="Ø Schwierigkeit" value={avgDifficulty ? num(avgDifficulty) : "–"} sub="erledigter Aufgaben" />
         <Tile icon={<CheckCheck size={14} />} label="Unteraufgaben" value={stats.subtasksDone.toLocaleString("de-DE")} sub="abgehakt" />

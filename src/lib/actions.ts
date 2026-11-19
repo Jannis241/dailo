@@ -117,6 +117,30 @@ export async function startWork(task: Task) {
 }
 
 export const pauseWork = (task: Task) => attempt(() => api.pauseWork(task.id));
+
+/**
+ * Aufgabe aus „In Arbeit“ zurück zu den offenen gezogen: nicht mehr in Arbeit,
+ * auf Wunsch an der neuen Stelle (`order` = neue Reihenfolge der Liste).
+ */
+export async function releaseWork(task: Task, order: number[] | null) {
+  const running = task.runningSince !== null;
+  const ok = await attempt(async () => {
+    await api.stopWork(task.id);
+    if (order) await api.reorderTasks(order);
+  });
+  if (!ok) return;
+  toast({
+    message: `${quote(task.title)} ist nicht mehr in Arbeit`,
+    action: {
+      label: "Rückgängig",
+      run: () =>
+        void mutate(async () => {
+          await api.startWork(task.id);
+          if (!running) await api.pauseWork(task.id);
+        }),
+    },
+  });
+}
 export const stopWork = (task: Task) => attempt(() => api.stopWork(task.id));
 
 /**

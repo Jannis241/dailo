@@ -690,6 +690,49 @@ try {
     check(await main.getByTestId("section-erledigt").locator('[data-task-title="Lesen"]').isVisible(), "… und steht am Donnerstag unter „Erledigt“");
   }
 
+  console.log("„In Arbeit“ per Ziehen beenden");
+  {
+    await nav("Heute").click();
+    await wait(300);
+    await play("Supplemente nehmen");
+    const src = main.getByTestId("section-in-arbeit").locator('[data-task-title="Supplemente nehmen"]');
+    check(await src.isVisible(), "Aufgabe steht unter „In Arbeit“");
+    const sb = await src.boundingBox();
+    await page.mouse.move(sb.x + 120, sb.y + sb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(sb.x + 130, sb.y + sb.height / 2 + 12, { steps: 4 });
+    await wait(150);
+    const zone = main.getByTestId("release-zone");
+    check(await zone.isVisible(), "Beim Ziehen erscheint die Ablagezone");
+    const zb = await zone.boundingBox();
+    await page.mouse.move(zb.x + zb.width / 2, zb.y + zb.height / 2, { steps: 10 });
+    await wait(150);
+    await shot("18d-in-arbeit-ziehen-light");
+    await page.mouse.up();
+    await wait(500);
+    check(!(await main.getByTestId("section-in-arbeit").count()), "Losgelassen: nicht mehr in Arbeit");
+    check(!(await page.getByTestId("work-indicator").count()), "… und der Hinweis in der Seitenleiste ist weg");
+    check(await row("Supplemente nehmen").getByTitle("Gearbeitete Zeit").isVisible(), "… die gemessene Zeit bleibt");
+    check(await page.locator("[aria-live]").getByText("„Supplemente nehmen“ ist nicht mehr in Arbeit").isVisible(), "Meldung mit Rückgängig");
+    await page.locator("[aria-live]").getByRole("button", { name: "Rückgängig" }).last().click();
+    await wait(400);
+    check((await main.getByTestId("section-in-arbeit").locator("[data-task-title]").count()) === 1, "Rückgängig: wieder in Arbeit");
+    // zwischen die offenen Aufgaben ziehen: landet genau dort
+    const order = () => main.locator("[data-task-title]").evaluateAll((els) => els.map((e) => e.getAttribute("data-task-title")));
+    const before = (await order()).filter((t) => t !== "Supplemente nehmen");
+    const s2 = await main.getByTestId("section-in-arbeit").locator("[data-task-title]").boundingBox();
+    const target = await row(before[1]).boundingBox();
+    await page.mouse.move(s2.x + 120, s2.y + s2.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(s2.x + 130, s2.y + s2.height / 2 + 12, { steps: 4 });
+    await page.mouse.move(target.x + 120, target.y + target.height / 2, { steps: 12 });
+    await wait(150);
+    await page.mouse.up();
+    await wait(500);
+    const after = await order();
+    check(!(await main.getByTestId("section-in-arbeit").count()) && after.indexOf("Supplemente nehmen") === 1, `Auf eine offene Aufgabe gezogen: steht an dieser Stelle (${after.slice(0, 3).join(", ")})`);
+  }
+
   console.log("Schmales Fenster");
   await page.setViewportSize({ width: 780, height: 620 });
   await nav("Heute").click();

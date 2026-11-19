@@ -1,6 +1,6 @@
-import { useDndMonitor } from "@dnd-kit/core";
+import { useDndContext, useDndMonitor, useDroppable } from "@dnd-kit/core";
 import { SortableContext, arrayMove, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { ArrowRight, ArrowUpDown, Check, ChevronDown, Gauge, Inbox, Repeat, Timer, Undo2 } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUpDown, Check, ChevronDown, Clock, Gauge, Inbox, Repeat, Timer, Undo2 } from "lucide-react";
 import type { Capacity } from "../lib/analyses";
 import { weekdayName } from "../lib/dates";
 import { AnimatePresence, motion } from "motion/react";
@@ -10,7 +10,7 @@ import { SORT_OPTIONS, sortTasks } from "../lib/sort";
 import { formatMinutes } from "../lib/stats";
 import { attempt, useStore } from "../lib/store";
 import { formatRelativeInline } from "../lib/dates";
-import { restorePostponed } from "../lib/actions";
+import { releaseWork, restorePostponed } from "../lib/actions";
 import type { Postponed, Task, Template } from "../lib/types";
 import { CategoryLabel } from "./CategoryPicker";
 import { MenuLabel, Popover } from "./Popover";
@@ -33,10 +33,16 @@ interface Props {
 /** offen und nicht gerade in Arbeit (die steht getrennt oben) */
 const isOpen = (t: Task) => !t.done && !t.skipped && !t.inProgress;
 
+/** Ablagezone über den offenen Aufgaben – für die Aufgabe „In Arbeit“. */
+const OPEN_ZONE = "open-zone";
+
 /** Sortierbare Aufgabenliste mit einklappbaren Bereichen „Erledigt“ und „Übersprungen“. */
 export function TaskList({ tasks, context, previews = [], postponed = [], doneKey = "day", empty, capacity }: Props) {
-  const open = tasks.filter(isOpen);
-  const working = tasks.filter((t) => t.inProgress && !t.done && !t.skipped);
+  // gerade aus „In Arbeit“ gezogen: bis die neuen Daten da sind schon als offen zeigen (kein Zurückspringen)
+  const [released, setReleased] = useState<number | null>(null);
+  useEffect(() => setReleased(null), [tasks]);
+  const open = tasks.filter((t) => isOpen(t) || (t.id === released && !t.done && !t.skipped));
+  const working = tasks.filter((t) => t.inProgress && !t.done && !t.skipped && t.id !== released);
   const done = tasks.filter((t) => t.done);
   const skipped = tasks.filter((t) => t.skipped && !t.done);
   const sortMode = useStore((s) => s.sortMode);
@@ -61,8 +67,21 @@ export function TaskList({ tasks, context, previews = [], postponed = [], doneKe
   useDndMonitor({
     onDragEnd: ({ active, over }) => {
       if (!over || active.id === over.id) return;
+      // Aufgabe aus „In Arbeit“ zu den offenen gezogen → nicht mehr in Arbeit (an dieser Stelle)
+      const w = working.find((t) => t.id === active.id);
+      if (w) {
+        const at = over.id === OPEN_ZONE ? 0 : shown.findIndex((t) => t.id === over.id);
+        if (at < 0) return;
+        const next = [...shown];
+        next.splice(at, 0, w);
+        setReleased(w.id);
+        setOrder(next);
+        releaseWork(w, manual ? [...next, ...done, ...skipped].map((t) => t.id) : null);
+        return;
+      }
       const from = shown.findIndex((t) => t.id === active.id);
-      const to = shown.findIndex((t) => t.id === over.id);
+      // über der Aufgabe „In Arbeit“ losgelassen = ganz nach oben
+      const to = working.some((t) => t.id === over.id) ? 0 : shown.findIndex((t) => t.id === over.id);
       if (from < 0 || to < 0) return;
       const next = arrayMove(shown, from, to);
       const ids = [...next, ...working, ...done, ...skipped].map((t) => t.id);
@@ -92,11 +111,13 @@ export function TaskList({ tasks, context, previews = [], postponed = [], doneKe
             <Timer size={12} strokeWidth={2.2} />
             In Arbeit
           </div>
-          <AnimatePresence initial={false}>
-            {working.map((t) => (
-              <TaskItem key={t.id} task={t} context={context} group={working} />
-            ))}
-          </AnimatePresence>
+          <SortableContext items={working.map((t) => t.id)} strategy={verticalListSortingStrategy}>
+            <AnimatePresence initial={false}>
+              {working.map((t) => (
+                <SortableTaskItem key={t.id} task={t} context={context} group={working} />
+              ))}
+            </AnimatePresence>
+          </SortableContext>
         </div>
       )}
       {open.length + working.length > 0 && <ListToolbar open={[...working, ...open]} capacity={capacity} />}
@@ -201,6 +222,10 @@ function Collapsible({
 /** Zeile über der Liste: offene Aufgaben, geschätzte Zeit, Sortierung. */
 function ListToolbar({ open, capacity }: { open: Task[]; capacity?: Props["capacity"] }) {
   const today = useStore((s) => s.today);
+  // Wird die Aufgabe „In Arbeit“ gezogen, wird diese Zeile zur Ablagezone (gleiche Höhe – nichts springt)
+  const { active } = useDndContext();
+  const releasing = !!(active?.data.current?.task as Task | undefined)?.inProgress;
+  const { setNodeRef, isOver } = useDroppable({ id: OPEN_ZONE, disabled: !releasing });
   const sortMode = useStore((s) => s.sortMode);
   const setSortMode = useStore((s) => s.setSortMode);
   const [menu, setMenu] = useState(false);
@@ -208,6 +233,18 @@ function ListToolbar({ open, capacity }: { open: Task[]; capacity?: Props["capac
   const minutes = open.reduce((s, t) => s + (t.durationMin ?? 0), 0);
   const withDuration = open.filter((t) => t.durationMin !== null).length;
   const current = SORT_OPTIONS.find((o) => o.key === sortMode) ?? SORT_OPTIONS[0];
+  if (releasing)
+    return (
+      <div
+        ref={setNodeRef}
+        data-testid="release-zone"
+        className={`-mt-1 mb-2 flex h-7 items-center justify-center gap-1.5 rounded-lg border border-dashed text-[12px] font-medium transition-colors ${
+          isOver ? "border-accent bg-accent-soft text-accent-text" : "border-line-strong text-ink-2"
+        }`}
+      >
+        <ArrowDown size={13} /> Hier loslassen: nicht mehr in Arbeit
+      </div>
+    );
   return (
     <div className="-mt-1 mb-2 flex items-center justify-between gap-3 px-1 text-[12px] text-ink-3">
       <span className="flex min-w-0 items-center gap-3 truncate">
@@ -217,7 +254,7 @@ function ListToolbar({ open, capacity }: { open: Task[]; capacity?: Props["capac
             className="tabular inline-flex items-center gap-1"
             title={withDuration < open.length ? `Summe der ${withDuration} Aufgaben mit geschätzter Dauer` : "Summe der geschätzten Dauer"}
           >
-            <Timer size={12} /> ≈ {formatMinutes(minutes)}
+            <Clock size={12} /> ≈ {formatMinutes(minutes)}
             {withDuration < open.length && "+"}
           </span>
         )}

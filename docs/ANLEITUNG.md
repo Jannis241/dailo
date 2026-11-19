@@ -44,7 +44,7 @@ Voraussetzung: macOS 11 (Big Sur) oder neuer – Apple-Chip (M1 und neuer) und I
   - Hakst du in der Wochenübersicht direkt an einem **vergangenen Tag** ab, zählt sie an diesem Tag – zum Nachtragen, wenn du sie damals erledigt, aber vergessen hast abzuhaken.
   - In beiden ersten Fällen erscheint eine Meldung mit **Rückgängig**.
 - **Aufklappen:** Aufgabe anklicken. Dort bearbeitest du Titel, **Notizen**, **Unteraufgaben** (eigene Haken, per Ziehen sortierbar, Klick auf den Text zum Umbenennen), **Aufwand** und **Kategorie**.
-- **Aufwand (optional):** Schwierigkeit 1–10 und geschätzte Dauer (Schnellwahl oder eigene Minuten). Erneutes Klicken auf den gewählten Wert entfernt ihn. Über jeder Liste steht die Summe der geschätzten Zeit.
+- **Aufwand (optional):** Schwierigkeit 1–10 und geschätzte Dauer (Schnellwahl oder eigene Minuten). In der Zeile steht die **geschätzte** Dauer mit einer Uhr 🕒, die **gemessene** Zeit aus „In Arbeit“ mit einer Stoppuhr ⏱. Erneutes Klicken auf den gewählten Wert entfernt ihn. Über jeder Liste steht die Summe der geschätzten Zeit.
 - **Sortieren:** Rechts über der Liste – *Manuell*, *Kürzeste/Längste zuerst*, *Leichteste/Schwerste zuerst*, *Nach Kategorie*. Aufgaben ohne Angabe stehen am Ende. Die Einstellung gilt für alle Listen. Ziehen geht auch bei einer automatischen Sortierung: Dann wird die gerade angezeigte Reihenfolge in allen Listen zu deiner eigenen, nur die gezogene Aufgabe wandert an ihren neuen Platz, und die Sortierung steht danach auf „Manuell“.
 - **Reihenfolge:** Aufgabe mit der Maus nach oben/unten ziehen.
 - **Menü `…`** (erscheint beim Darüberfahren): Starten/Pausieren, Verschieben, Überspringen, Löschen. Die Kategorie wählst du in der aufgeklappten Aufgabe.
@@ -58,7 +58,7 @@ Markiere, woran du gerade arbeitest – das trennt das Jetzt vom Rest und misst 
 
 - **Starten:** ▶ in der Zeile (erscheint beim Darüberfahren) oder `…` → *Starten*. Die Aufgabe steht dann oben im Bereich **In Arbeit**, die Zeit läuft (bei geschätzter Dauer z. B. „12:30 / 45 min“). In der Seitenleiste zeigt ein kleiner Hinweis, woran du arbeitest – ein Klick springt dorthin.
 - **Immer nur eine Aufgabe** ist in Arbeit. Startest du eine andere, geht die bisherige zurück in die offenen Aufgaben; ihre Zeit bleibt gespeichert.
-- **Pause** (⏸ oder `…` → *Pausieren*) hält die Zeit an, die Aufgabe bleibt oben. **Weiter** setzt fort. `…` → *Nicht mehr in Arbeit* legt sie zurück in die Liste.
+- **Pause** (⏸ oder `…` → *Pausieren*) hält die Zeit an, die Aufgabe bleibt oben. **Weiter** setzt fort. Zurück in die Liste legst du sie, indem du sie aus „In Arbeit“ **nach unten zu den offenen Aufgaben ziehst** (die Zeile darüber wird beim Ziehen zur Ablagezone; lässt du sie auf einer Aufgabe los, landet sie genau dort) – oder über `…` → *Nicht mehr in Arbeit*.
 - **Abhaken** hält die Zeit automatisch an. Auch Überspringen, Löschen oder Verschieben auf einen anderen Tag beenden „In Arbeit“.
 - **Welche Aufgaben?** Aufgaben von heute (auch Daily Aufgaben) und allgemeine Aufgaben. Eine Aufgabe aus „Offen von früheren Tagen“ kommt beim Starten auf heute (der alte Tag zählt sie als verschoben). Bei einer Aufgabe eines zukünftigen Tages fragt Dailo, ob sie auf heute soll.
 - **Daily über Mitternacht:** Arbeitest du an einer Daily Aufgabe über Mitternacht hinaus, bleibt sie in Arbeit und steht bei „Offen von früheren Tagen“. Hakst du sie ab, zählt sie für ihren eigenen Tag. Beendest du sie, ohne abzuhaken, gilt sie als verpasst – die gemessene Zeit bleibt in der Statistik.

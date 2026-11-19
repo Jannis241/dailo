@@ -1,5 +1,5 @@
 /** Statistik: Arbeitszeit, Schätzung vs. Realität, Wochenvergleich, Liegezeit, Rekorde. */
-import { ArrowDownRight, ArrowUpRight, CalendarClock, Clock, Gauge, Hourglass, Medal, Minus, Play } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, CalendarClock, Gauge, Hourglass, Medal, Minus, Play, Timer } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { BarList, CHART, ColumnChart, type Column } from "../components/charts";
 import { Card, Empty, MiniStat, SectionTitle, SubTitle } from "../components/StatsParts";
@@ -94,7 +94,7 @@ export function WorkSection({ stats, data, from }: { stats: Stats; data: Insight
   if (!data.work.length)
     return (
       <Card className="p-5" data-testid="work-card">
-        <SectionTitle icon={<Clock size={15} />}>Arbeitszeit</SectionTitle>
+        <SectionTitle icon={<Timer size={15} />}>Arbeitszeit</SectionTitle>
         <p className="mt-2 flex items-center gap-1.5 text-[12.5px] leading-relaxed text-ink-3">
           Starte eine Aufgabe mit <Play size={12} className="inline text-accent-text" /> – dann siehst du hier, wie lange du wirklich arbeitest,
           wann du am konzentriertesten bist und wie gut deine Schätzungen sind.
@@ -115,7 +115,7 @@ export function WorkSection({ stats, data, from }: { stats: Stats; data: Insight
   return (
     <>
       <Card className="p-5" data-testid="work-card">
-        <SectionTitle icon={<Clock size={15} />} sub={`Gemessene Zeit ${gran === "day" ? "pro Tag" : gran === "week" ? "pro Woche" : "pro Monat"} – so lange arbeitest du wirklich`}>
+        <SectionTitle icon={<Timer size={15} />} sub={`Gemessene Zeit ${gran === "day" ? "pro Tag" : gran === "week" ? "pro Woche" : "pro Monat"} – so lange arbeitest du wirklich`}>
           Arbeitszeit
         </SectionTitle>
         <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
