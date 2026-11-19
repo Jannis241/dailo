@@ -617,6 +617,19 @@ try {
     const min = (s) => { const h = /(\d+) h/.exec(s); const m = /(\d+) min/.exec(s); return (h ? +h[1] * 60 : 0) + (m ? +m[1] : 0); };
     check(/geschafft$/.test(text.trim()) && min(text) >= 105, `Geschaffte Zeit des Tages wird angezeigt (${text.trim()})`);
     check(title.includes("gemessen"), `… mit Aufschlüsselung im Tooltip (${title})`);
+    // Zeit an einer allgemeinen Aufgabe zählt heute mit
+    await nav("Allgemein").click();
+    await wait(300);
+    await row("Neues Buch kaufen").getByText("Neues Buch kaufen", { exact: true }).click();
+    await wait(300);
+    await row("Neues Buch kaufen").getByTestId("worked-total").dblclick();
+    await main.getByLabel("Gearbeitete Minuten").fill("30");
+    await main.getByLabel("Gearbeitete Minuten").press("Enter");
+    await wait(300);
+    await nav("Heute").click();
+    await wait(400);
+    const after = await main.getByTestId("done-time").textContent();
+    check(min(after) === min(text) + 30, `Zeit an allgemeiner Aufgabe zählt heute mit (${text.trim()} → ${after.trim()})`);
   }
   // Abhaken aus „Offen von früheren Tagen“ zählt heute
   await main.getByText("Offen von früheren Tagen").click();

@@ -726,7 +726,10 @@ pub fn end_work_at(conn: &Connection, id: i64, ended_at: &str) -> AppResult<Task
 
 /// Gearbeitete Zeit von Hand festlegen (nachtragen oder korrigieren). Gespeichert
 /// wird nur die Differenz als eigener Eintrag – gemessene Sitzungen bleiben erhalten.
-pub fn set_worked_time(conn: &Connection, id: i64, total_sec: i64) -> AppResult<Task> {
+/// Der Eintrag zählt am Tag der Aufgabe (nie in der Zukunft), bei allgemeinen
+/// Aufgaben heute.
+pub fn set_worked_time(conn: &Connection, id: i64, total_sec: i64, today: &str) -> AppResult<Task> {
+    check_date(today)?;
     if !(0..=MAX_WORK_SEC).contains(&total_sec) {
         return Err(AppError::msg("Die Zeit muss zwischen 0 und 1000 Stunden liegen."));
     }
@@ -738,9 +741,13 @@ pub fn set_worked_time(conn: &Connection, id: i64, total_sec: i64) -> AppResult<
     let delta = total_sec - (task.worked_sec + running);
     if delta != 0 {
         let now = now();
+        let day = match task.date.as_deref() {
+            Some(d) if d < today => d,
+            _ => today,
+        };
         conn.execute(
-            "INSERT INTO work_sessions (task_id, started_at, ended_at, manual_sec) VALUES (?1, ?2, ?2, ?3)",
-            params![id, now, delta],
+            "INSERT INTO work_sessions (task_id, started_at, ended_at, manual_sec, day) VALUES (?1, ?2, ?2, ?3, ?4)",
+            params![id, now, delta, day],
         )?;
     }
     get_task(conn, id)
@@ -1936,6 +1943,49 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
     })
 }
 
+/// Arbeitssitzungen in lokaler Zeit. `filter` ist ein SQL-Ausdruck über `w`
+/// (nur feste Strings, Werte über Parameter).
+fn load_work(conn: &Connection, filter: &str, p: &[&dyn ToSql]) -> AppResult<Vec<FactWork>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT w.task_id,
+                strftime('%Y-%m-%dT%H:%M:%S', w.started_at, 'localtime'),
+                strftime('%Y-%m-%dT%H:%M:%S', w.ended_at, 'localtime'),
+                CASE WHEN w.manual_sec IS NOT NULL THEN w.manual_sec
+                     ELSE CAST(ROUND((julianday(COALESCE(w.ended_at, 'now')) - julianday(w.started_at)) * 86400) AS INTEGER) END,
+                w.manual_sec IS NOT NULL,
+                CASE WHEN w.manual_sec IS NOT NULL THEN COALESCE(w.day, date(w.started_at, 'localtime')) END
+         FROM work_sessions w JOIN tasks t ON t.id = w.task_id
+         WHERE t.deleted_at IS NULL AND ({filter}) ORDER BY w.started_at, w.id"
+    ))?;
+    let rows = stmt.query_map(p, |r| {
+        Ok(FactWork {
+            task_id: r.get(0)?,
+            start: r.get(1)?,
+            end: r.get(2)?,
+            seconds: r.get(3)?,
+            manual: r.get(4)?,
+            day: r.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Alle Arbeitssitzungen der Aufgaben, die an `date` Zeit haben (gemessen –
+/// auch über Mitternacht oder gerade laufend – oder nachgetragen). Die ganze
+/// Aufgabe wird geliefert, damit Korrekturen richtig auf die Tage verteilt
+/// werden können; die Aufteilung selbst rechnet die Oberfläche.
+pub fn work_for_day(conn: &Connection, date: &str) -> AppResult<Vec<FactWork>> {
+    check_date(date)?;
+    load_work(
+        conn,
+        "w.task_id IN (SELECT x.task_id FROM work_sessions x WHERE
+            (x.manual_sec IS NULL AND date(x.started_at, 'localtime') <= ?1
+               AND date(COALESCE(x.ended_at, 'now'), 'localtime') >= ?1)
+            OR (x.manual_sec IS NOT NULL AND COALESCE(x.day, date(x.started_at, 'localtime')) = ?1))",
+        &[&date],
+    )
+}
+
 /// Rohdaten für die Erkenntnisse. Es wird nichts zusätzlich gespeichert – nur
 /// gelesen, was ohnehin in den Aufgaben steht. Die Auswertung passiert lokal
 /// in der Oberfläche.
@@ -2009,27 +2059,7 @@ pub fn insight_data(conn: &Connection, today: &str) -> AppResult<InsightData> {
     let moods = stmt
         .query_map([today], |r| Ok(FactMood { date: r.get(0)?, mood: r.get(1)? }))?
         .collect::<Result<_, _>>()?;
-    let mut stmt = conn.prepare_cached(
-        "SELECT w.task_id,
-                strftime('%Y-%m-%dT%H:%M:%S', w.started_at, 'localtime'),
-                strftime('%Y-%m-%dT%H:%M:%S', w.ended_at, 'localtime'),
-                CASE WHEN w.manual_sec IS NOT NULL THEN w.manual_sec
-                     ELSE CAST(ROUND((julianday(COALESCE(w.ended_at, 'now')) - julianday(w.started_at)) * 86400) AS INTEGER) END,
-                w.manual_sec IS NOT NULL
-         FROM work_sessions w JOIN tasks t ON t.id = w.task_id
-         WHERE t.deleted_at IS NULL ORDER BY w.started_at, w.id",
-    )?;
-    let work = stmt
-        .query_map([], |r| {
-            Ok(FactWork {
-                task_id: r.get(0)?,
-                start: r.get(1)?,
-                end: r.get(2)?,
-                seconds: r.get(3)?,
-                manual: r.get(4)?,
-            })
-        })?
-        .collect::<Result<_, _>>()?;
+    let work = load_work(conn, "1", &[])?;
     Ok(InsightData {
         today: today.to_string(),
         first_use: get_setting(conn, "first_use")?.unwrap_or_else(|| today.to_string()),
@@ -2745,10 +2775,10 @@ mod tests {
     fn worked_time_can_be_corrected_and_forgotten_timers_ended() {
         let mut c = conn();
         let a = create_task(&c, "A", Some(WED), None).unwrap();
-        assert_eq!(set_worked_time(&c, a.id, 45 * 60).unwrap().worked_sec, 2700);
-        assert_eq!(set_worked_time(&c, a.id, 30 * 60).unwrap().worked_sec, 1800, "auch nach unten");
-        assert!(set_worked_time(&c, a.id, -1).is_err());
-        assert!(set_worked_time(&c, a.id, MAX_WORK_SEC + 1).is_err());
+        assert_eq!(set_worked_time(&c, a.id, 45 * 60, THU).unwrap().worked_sec, 2700);
+        assert_eq!(set_worked_time(&c, a.id, 30 * 60, THU).unwrap().worked_sec, 1800, "auch nach unten");
+        assert!(set_worked_time(&c, a.id, -1, THU).is_err());
+        assert!(set_worked_time(&c, a.id, MAX_WORK_SEC + 1, THU).is_err());
         // vergessen: lief 9 Stunden, tatsächlich nur 1 Stunde gearbeitet
         start_work(&mut c, a.id, WED).unwrap();
         backdate_running(&c, a.id, 9 * 3600);
@@ -2763,7 +2793,7 @@ mod tests {
         assert!(end_work_at(&c, a.id, &future).is_err());
         assert!(end_work_at(&c, a.id, "2020-01-01T00:00:00Z").is_err(), "vor dem Start");
         // Korrektur während die Zeit läuft: Ziel gilt ab jetzt
-        assert_eq!(set_worked_time(&c, a.id, 3600).unwrap().worked_sec + 0, 3600);
+        assert_eq!(set_worked_time(&c, a.id, 3600, THU).unwrap().worked_sec + 0, 3600);
         // Sitzungen erscheinen in den Einblick-Daten (ohne laufende Korrektur-Doppelung)
         let data = insight_data(&c, WED).unwrap();
         assert!(data.work.iter().any(|w| w.manual && w.seconds < 0));
@@ -3265,7 +3295,7 @@ mod tests {
         let mut c = conn();
         let tpl = create_template(&mut c, "Gym", None, MON).unwrap();
         let gym = list_day(&c, MON).unwrap()[0].clone();
-        set_worked_time(&c, gym.id, 45 * 60).unwrap();
+        set_worked_time(&c, gym.id, 45 * 60, THU).unwrap();
         ensure_day(&mut c, TUE).unwrap();
         // aus den Listen verschwunden, als verpasst gezählt …
         assert!(list_day(&c, MON).unwrap().is_empty());
@@ -3425,6 +3455,86 @@ mod tests {
         set_task_done(&c, b.id, true).unwrap();
         let m = done_minutes(&c, MON, WED).unwrap();
         assert_eq!(m, vec![DayMinutes { date: MON.into(), minutes: 75 }]);
+    }
+
+    #[test]
+    fn manual_time_counts_on_the_day_of_the_task_never_in_the_future() {
+        let c = conn();
+        let past = create_task(&c, "Gestern", Some(TUE), None).unwrap();
+        let future = create_task(&c, "Freitag", Some("2026-11-20"), None).unwrap();
+        let general = create_task(&c, "Irgendwann", None, None).unwrap();
+        set_worked_time(&c, past.id, 45 * 60, WED).unwrap();
+        set_worked_time(&c, future.id, 10 * 60, WED).unwrap();
+        set_worked_time(&c, general.id, 20 * 60, WED).unwrap();
+        let day_of = |id: i64| {
+            insight_data(&c, WED).unwrap().work.into_iter().find(|w| w.task_id == id).unwrap().day
+        };
+        assert_eq!(day_of(past.id).as_deref(), Some(TUE), "am Tag der Aufgabe");
+        assert_eq!(day_of(future.id).as_deref(), Some(WED), "nie in der Zukunft");
+        assert_eq!(day_of(general.id).as_deref(), Some(WED), "allgemein: Tag des Eintragens");
+        // gemessene Sitzungen haben keinen festen Tag (sie werden nach Uhrzeit aufgeteilt)
+        assert!(insight_data(&c, WED).unwrap().work.iter().all(|w| w.manual == w.day.is_some()));
+    }
+
+    #[test]
+    fn old_manual_entries_get_their_day() {
+        let c = conn();
+        let past = create_task(&c, "Alt", Some("2026-11-10"), None).unwrap();
+        let later = create_task(&c, "Später", Some("2026-12-01"), None).unwrap();
+        for id in [past.id, later.id] {
+            c.execute(
+                "INSERT INTO work_sessions (task_id, started_at, ended_at, manual_sec) VALUES (?1, '2026-11-18T12:00:00.000Z', '2026-11-18T12:00:00.000Z', 600)",
+                [id],
+            )
+            .unwrap();
+        }
+        c.execute_batch(crate::db::BACKFILL_V7).unwrap();
+        let work = insight_data(&c, WED).unwrap().work;
+        let day = |id: i64| work.iter().find(|w| w.task_id == id).unwrap().day.clone();
+        assert_eq!(day(past.id).as_deref(), Some("2026-11-10"));
+        assert_eq!(day(later.id).as_deref(), Some(WED), "Aufgabe lag in der Zukunft → Tag des Eintragens");
+    }
+
+    #[test]
+    fn work_for_day_finds_every_task_with_time_on_that_day() {
+        let c = conn();
+        let ins = |id: i64, start: &str, end: Option<&str>| {
+            c.execute(
+                "INSERT INTO work_sessions (task_id, started_at, ended_at) VALUES (?1, ?2, ?3)",
+                params![id, start, end],
+            )
+            .unwrap();
+        };
+        // lokale Zeiten: Testumgebung kann jede Zeitzone haben → mittags, weit weg von Mitternacht
+        let to_utc = |local: &str| {
+            let n = chrono::NaiveDateTime::parse_from_str(local, "%Y-%m-%d %H:%M").unwrap();
+            n.and_local_timezone(chrono::Local).unwrap().with_timezone(&chrono::Utc).format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+        };
+        let a = create_task(&c, "Mi gearbeitet", Some(WED), None).unwrap();
+        let b = create_task(&c, "Di und Mi", Some(TUE), None).unwrap();
+        let g = create_task(&c, "Allgemein", None, None).unwrap();
+        let n = create_task(&c, "Über Nacht", Some(TUE), None).unwrap();
+        let x = create_task(&c, "Nur Montag", Some(MON), None).unwrap();
+        ins(a.id, &to_utc(&format!("{WED} 10:00")), Some(&to_utc(&format!("{WED} 11:00"))));
+        ins(b.id, &to_utc(&format!("{TUE} 10:00")), Some(&to_utc(&format!("{TUE} 11:00"))));
+        ins(b.id, &to_utc(&format!("{WED} 14:00")), Some(&to_utc(&format!("{WED} 14:30"))));
+        ins(n.id, &to_utc(&format!("{TUE} 23:30")), Some(&to_utc(&format!("{WED} 00:30"))));
+        ins(x.id, &to_utc(&format!("{MON} 10:00")), Some(&to_utc(&format!("{MON} 11:00"))));
+        set_worked_time(&c, g.id, 20 * 60, WED).unwrap();
+        let ids = |d: &str| {
+            let mut v: Vec<i64> = work_for_day(&c, d).unwrap().iter().map(|w| w.task_id).collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        let mut wed = vec![a.id, b.id, g.id, n.id];
+        wed.sort();
+        assert_eq!(ids(WED), wed, "inkl. allgemeiner Aufgabe, Nachtrag und Sitzung über Mitternacht");
+        assert_eq!(work_for_day(&c, WED).unwrap().iter().filter(|w| w.task_id == b.id).count(), 2, "ganze Aufgabe");
+        let mut tue = vec![b.id, n.id];
+        tue.sort();
+        assert_eq!(ids(TUE), tue);
+        assert!(work_for_day(&c, "2026-13-01").is_err());
     }
 
     #[test]

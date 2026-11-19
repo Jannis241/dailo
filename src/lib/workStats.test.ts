@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DayStat, FactTask, FactWork, InsightData } from "./types";
 import {
-  dailyTimes, estimateRows, estimateSummary, leadTimes, planVsWork, records, splitSession, weekCompare, workByDay, workSummary,
+  dailyTimes, estimateRows, estimateSummary, leadTimes, planVsWork, records, splitSession, weekCompare, workByDay, workByTaskDay, workOnDay, workSummary,
 } from "./workStats";
 
 const TODAY = "2026-11-19"; // Donnerstag
@@ -33,6 +33,32 @@ describe("Arbeitszeit", () => {
     const m = workByDay([session(1, "2026-11-18T23:30:00", 60), { taskId: 1, start: "2026-11-19T10:00:00", end: "2026-11-19T10:00:00", seconds: -600, manual: true }]);
     expect(m.get("2026-11-18")).toBe(1800);
     expect(m.get("2026-11-19")).toBe(1200);
+  });
+
+  it("ordnet Zeit je Aufgabe dem richtigen Tag zu", () => {
+    const manual = (taskId: number, min: number, day: string | null, at = "2026-11-19T10:00:00") =>
+      ({ taskId, start: at, end: at, seconds: min * 60, manual: true, day });
+    const m = workByTaskDay([
+      session(1, "2026-11-17T23:30:00", 60), // Di 30 min, Mi 30 min
+      session(1, "2026-11-18T10:00:00", 60), // Mi 60 min
+      manual(1, 45, "2026-11-16"), // heute für Montag nachgetragen → Montag
+      manual(2, 20, null, "2026-11-19T08:00:00"), // ältere Daten ohne Tag → Tag des Eintragens
+    ]);
+    expect(Object.fromEntries(m.get(1)!)).toEqual({ "2026-11-16": 2700, "2026-11-17": 1800, "2026-11-18": 5400 });
+    expect(Object.fromEntries(m.get(2)!)).toEqual({ "2026-11-19": 1200 });
+    expect(workOnDay([manual(1, 45, "2026-11-16")], "2026-11-19")).toBe(0);
+  });
+
+  it("Korrekturen nach unten: erst am eigenen Tag, dann vom jüngsten Tag rückwärts, nie unter 0", () => {
+    const fix = (min: number, day: string) => ({ taskId: 1, start: "2026-11-19T10:00:00", end: "2026-11-19T10:00:00", seconds: min * 60, manual: true, day });
+    const work = [session(1, "2026-11-16T10:00:00", 60), session(1, "2026-11-17T10:00:00", 60), session(1, "2026-11-18T10:00:00", 30)];
+    // Gesamt 150 → auf 60 korrigiert (−90), Aufgabe gehört zu Mi 18.: Mi −30, dann Di −60
+    expect(Object.fromEntries(workByTaskDay([...work, fix(-90, "2026-11-18")]).get(1)!)).toEqual({ "2026-11-16": 3600 });
+    // mehr abgezogen als vorhanden → alles 0, nichts negativ
+    expect(workByTaskDay([...work, fix(-500, "2026-11-18")]).get(1)!.size).toBe(0);
+    // Summe über alle Tage = Gesamtzeit
+    const total = [...workByTaskDay([...work, fix(-20, "2026-11-17")]).get(1)!.values()].reduce((a, b) => a + b, 0);
+    expect(total).toBe(130 * 60);
   });
 
   it("fasst Sitzungen, Kernzeit-Stunden und Kategorien zusammen", () => {

@@ -27,6 +27,8 @@ export function DayPanel({ date, header, between }: Props) {
   const templates = useLive(() => (future ? api.listTemplates() : Promise.resolve([])), [future]);
   const previews = future ? (templates ?? []).filter((t) => t.active) : [];
   const isPast = date < today;
+  // gemessene Zeit dieses Tages (über alle Aufgaben) für „geschafft“ – zukünftige Tage haben keine
+  const work = useLive(() => (date <= today ? api.workForDay(date) : Promise.resolve([])), [date, date <= today]);
   const capacity = useCapacity(date === today ? today : null);
   const plannedMin = (tasks ?? []).filter((t) => !t.skipped).reduce((s, t) => s + (t.durationMin ?? 0), 0);
 
@@ -48,6 +50,7 @@ export function DayPanel({ date, header, between }: Props) {
         postponed={postponed}
         doneKey="day"
         capacity={overCapacity(plannedMin, capacity) ? { plannedMin, capacity: capacity! } : undefined}
+        day={{ date, work: work ?? [] }}
         empty={
           isPast ? (
             <EmptyState icon={<Coffee size={20} />} title="Keine Aufgaben an diesem Tag" />

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  BackupInfo, DayMinutes, InsightData, Stats, Category, DataInfo, DaySummary, InitInfo, DayNote, Postponed, SkipReason, SortMode, Subtask, Task, TaskPreset, Template, TemplateSubtask,
+  BackupInfo, DayMinutes, FactWork, InsightData, Stats, Category, DataInfo, DaySummary, InitInfo, DayNote, Postponed, SkipReason, SortMode, Subtask, Task, TaskPreset, Template, TemplateSubtask,
 } from "./types";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -8,7 +8,7 @@ export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in
 let mockCall: ((cmd: string, args: Record<string, unknown>) => Promise<unknown>) | null = null;
 
 /** Lesende Befehle: gleichzeitige gleiche Anfragen (z. B. zwei Ansichten nach einer Änderung) teilen sich eine Antwort. */
-const READS = /^(list_|get_|day_summaries$|active_work$|open_counts$|task_presets$|done_minutes$)/;
+const READS = /^(list_|get_|day_summaries$|active_work$|open_counts$|task_presets$|done_minutes$|work_for_day$)/;
 const inflight = new Map<string, Promise<unknown>>();
 
 function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -72,6 +72,8 @@ export const api = {
   activeWork: () => call<Task | null>("active_work"),
   endWorkAt: (id: number, endedAt: string) => call<Task>("end_work_at", { id, endedAt }),
   setWorkedTime: (id: number, seconds: number) => call<Task>("set_worked_time", { id, seconds }),
+  /** Sitzungen aller Aufgaben mit Zeit an diesem Tag (für „geschafft“) */
+  workForDay: (date: string) => call<FactWork[]>("work_for_day", { date }),
   undoMove: (id: number, date: string | null, position: number) => call<Task>("undo_move", { id, date, position }),
   restorePostponed: (id: number, fromDate: string) => call<Task>("restore_postponed", { id, fromDate }),
   /** Aufgaben, die von diesem Tag weg verschoben wurden */

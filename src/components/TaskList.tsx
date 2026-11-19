@@ -12,7 +12,8 @@ import { formatMinutes } from "../lib/stats";
 import { attempt, useStore } from "../lib/store";
 import { formatRelativeInline } from "../lib/dates";
 import { releaseWork, restorePostponed } from "../lib/actions";
-import type { Postponed, Task, Template } from "../lib/types";
+import type { FactWork, Postponed, Task, Template } from "../lib/types";
+import { workOnDay } from "../lib/workStats";
 import { CategoryLabel } from "./CategoryPicker";
 import { MenuLabel, Popover } from "./Popover";
 import { SortableTaskItem, TaskItem, type TaskContext } from "./TaskItem";
@@ -29,6 +30,8 @@ interface Props {
   empty?: ReactNode;
   /** heute deutlich mehr geplant als sonst geschafft → dezenter Hinweis */
   capacity?: { plannedMin: number; capacity: Capacity };
+  /** Tagesliste: Tag und Arbeitssitzungen dieses Tages (für „geschafft“) */
+  day?: { date: string; work: FactWork[] };
 }
 
 /** offen und nicht gerade in Arbeit (die steht getrennt oben) */
@@ -38,7 +41,7 @@ const isOpen = (t: Task) => !t.done && !t.skipped && !t.inProgress;
 const OPEN_ZONE = "open-zone";
 
 /** Sortierbare Aufgabenliste mit einklappbaren Bereichen „Erledigt“ und „Übersprungen“. */
-export function TaskList({ tasks, context, previews = [], postponed = [], doneKey = "day", empty, capacity }: Props) {
+export function TaskList({ tasks, context, previews = [], postponed = [], doneKey = "day", empty, capacity, day }: Props) {
   // gerade aus „In Arbeit“ gezogen: bis die neuen Daten da sind schon als offen zeigen (kein Zurückspringen)
   const [released, setReleased] = useState<number | null>(null);
   useEffect(() => setReleased(null), [tasks]);
@@ -121,8 +124,8 @@ export function TaskList({ tasks, context, previews = [], postponed = [], doneKe
           </SortableContext>
         </div>
       )}
-      {(open.length + working.length > 0 || (context === "day" && tasks.some(hasDoneTime))) && (
-        <ListToolbar open={[...working, ...open]} all={context === "day" ? tasks : null} capacity={capacity} />
+      {(open.length + working.length > 0 || (day && (day.work.length > 0 || tasks.some(hasDoneTime)))) && (
+        <ListToolbar open={[...working, ...open]} all={day ? tasks : null} day={day} capacity={capacity} />
       )}
       {!tasks.length && previews.length > 0 && (
         <div className="mb-1 px-1 text-[13px] text-ink-3">Noch keine besonderen Aufgaben für diesen Tag.</div>
@@ -222,14 +225,14 @@ function Collapsible({
   );
 }
 
-/** Trägt die Aufgabe etwas zur geschafften Zeit bei? (gemessen oder abgehakt mit Schätzung) */
-const hasDoneTime = (t: Task) => t.workedSec > 0 || t.runningSince !== null || (t.done && t.durationMin !== null);
+/** Trägt die Aufgabe mit ihrer Schätzung zur geschafften Zeit bei? (abgehakt, nie gemessen) */
+const hasDoneTime = (t: Task) => t.done && t.durationMin !== null;
 
 /** Zeile über der Liste: offene Aufgaben, geschätzte Zeit, geschaffte Zeit, Sortierung. */
-function ListToolbar({ open, all, capacity }: { open: Task[]; all: Task[] | null; capacity?: Props["capacity"] }) {
+function ListToolbar({ open, all, day, capacity }: { open: Task[]; all: Task[] | null; day?: Props["day"]; capacity?: Props["capacity"] }) {
   // geschaffte Zeit des Tages – läuft gerade eine Messung, zählt sie live mit
-  const now = useNow(!!all?.some((t) => t.runningSince !== null), 15_000);
-  const achieved = all ? doneTime(all, now) : null;
+  const now = useNow(!!day?.work.some((w) => !w.manual && w.end === null), 15_000);
+  const achieved = all && day ? doneTime(all, workOnDay(day.work, day.date, now)) : null;
   const today = useStore((s) => s.today);
   // Wird die Aufgabe „In Arbeit“ gezogen, wird diese Zeile zur Ablagezone (gleiche Höhe – nichts springt)
   const { active } = useDndContext();

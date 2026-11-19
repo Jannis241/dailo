@@ -254,6 +254,8 @@ export interface FactWork {
   /** bei Nachträgen auch negativ (Korrektur) */
   seconds: number;
   manual: boolean;
+  /** Nachträge/Korrekturen: Tag, an dem sie zählen (Tag der Aufgabe, nie in der Zukunft) */
+  day?: string | null;
 }
 
 export interface FactPostponed {

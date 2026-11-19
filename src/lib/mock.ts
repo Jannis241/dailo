@@ -25,6 +25,8 @@ interface WorkRow {
   start: string;
   end: string | null;
   manualSec: number | null;
+  /** Nachträge: Tag, an dem sie zählen */
+  day?: string | null;
 }
 interface Missed {
   date: string;
@@ -390,7 +392,9 @@ const handlers: Record<string, (a: Args) => unknown> = {
     const current = db.work.filter((w) => w.taskId === id).reduce((s, w) => s + secs(w), 0);
     const delta = target - current;
     const now = new Date().toISOString();
-    if (delta !== 0) db.work.push({ id: nextId(), taskId: id, start: now, end: now, manualSec: delta });
+    // zählt am Tag der Aufgabe, nie in der Zukunft (allgemeine Aufgaben: heute)
+    const day = r.date && r.date < today() ? r.date : today();
+    if (delta !== 0) db.work.push({ id: nextId(), taskId: id, start: now, end: now, manualSec: delta, day });
     return view(r);
   },
   skip_tasks: ({ ids, reason }) => {
@@ -551,6 +555,16 @@ const handlers: Record<string, (a: Args) => unknown> = {
   reorder_categories: ({ ids }) => (ids as number[]).forEach((id, i) => { const c = db.categories.find((x) => x.id === id); if (c) c.position = i; }),
   set_setting: ({ key, value }) => void (db.settings[key] = value),
   get_stats: ({ from }) => mockStats(from ?? "0000-01-01"),
+  // wie work_for_day in Rust: alle Sitzungen der Aufgaben mit Zeit an diesem Tag
+  work_for_day: ({ date }) => {
+    const all = factWork(db.work);
+    const touched = new Set(
+      all
+        .filter((w) => (w.manual ? w.day === date : w.start.slice(0, 10) <= date && (w.end ?? localStamp(new Date().toISOString())).slice(0, 10) >= date))
+        .map((w) => w.taskId),
+    );
+    return all.filter((w) => touched.has(w.taskId));
+  },
   done_minutes: ({ from, to }) => {
     const m = new Map<string, number>();
     db.tasks
@@ -586,15 +600,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
               duration: r.durationMin, created: r.createdAt ?? p.from, done: r.done }]
           : [];
       }),
-      work: db.work.flatMap((w) => {
-        if (!db.tasks.some((t) => t.id === w.taskId && !t.deleted)) return [];
-        const lt = (iso: string) => {
-          const d = new Date(iso);
-          const p = (n: number) => String(n).padStart(2, "0");
-          return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-        };
-        return [{ taskId: w.taskId, start: lt(w.start), end: w.end ? lt(w.end) : null, seconds: secs(w), manual: w.manualSec !== null }];
-      }).sort((a, b) => a.start.localeCompare(b.start)),
+      work: factWork(db.work),
       moods: Object.entries(db.notes)
         .filter(([d, n]) => n.mood !== null && d <= today())
         .map(([date, n]) => ({ date, mood: n.mood! }))
@@ -651,6 +657,23 @@ export async function mockInvoke(cmd: string, args: Args): Promise<unknown> {
   db = fresh();
   save();
 };
+
+const localStamp = (iso: string) => {
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+};
+
+/** Sitzungen wie in Rust (lokale Zeit, Nachträge mit ihrem Tag) */
+function factWork(rows: WorkRow[]) {
+  return rows
+    .filter((w) => db.tasks.some((t) => t.id === w.taskId && !t.deleted))
+    .map((w) => ({
+      taskId: w.taskId, start: localStamp(w.start), end: w.end ? localStamp(w.end) : null, seconds: secs(w),
+      manual: w.manualSec !== null, day: w.manualSec !== null ? (w.day ?? localStamp(w.start).slice(0, 10)) : null,
+    }))
+    .sort((a, b) => a.start.localeCompare(b.start));
+}
 
 function mockStats(from: string): Stats {
   const t = today();

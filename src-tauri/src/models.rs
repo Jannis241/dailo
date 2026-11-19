@@ -323,6 +323,8 @@ pub struct FactWork {
     pub end: Option<String>,
     pub seconds: i64,
     pub manual: bool,
+    /// Nachträge/Korrekturen: der Tag, an dem sie zählen (sonst `None`)
+    pub day: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

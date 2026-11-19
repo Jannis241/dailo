@@ -8,7 +8,7 @@ use crate::error::{AppError, AppResult};
 use rusqlite::Connection;
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i32 = 6;
+pub const SCHEMA_VERSION: i32 = 7;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE categories (
@@ -153,6 +153,25 @@ CREATE INDEX idx_tasks_open ON tasks(date) WHERE done = 0 AND skipped_at IS NULL
 CREATE INDEX idx_tasks_in_progress ON tasks(in_progress_at) WHERE in_progress_at IS NOT NULL;
 "#;
 
+/// Version 7: Nachgetragene/korrigierte Zeit gehört zu einem festen Tag – dem
+/// Tag der Aufgabe (nie in der Zukunft), bei allgemeinen Aufgaben dem Tag des
+/// Eintragens. Er wird beim Eintragen gespeichert, damit späteres Verschieben
+/// der Aufgabe die Zeit nicht mitnimmt. Bestehende Einträge nach derselben Regel.
+const MIGRATION_V7: &str = r#"
+ALTER TABLE work_sessions ADD COLUMN day TEXT;
+"#;
+
+/// Bestehende Nachträge: Tag der Aufgabe, wenn er vor dem Eintragen lag, sonst
+/// der Tag des Eintragens (also nie in der Zukunft).
+pub const BACKFILL_V7: &str = r#"
+UPDATE work_sessions SET day = COALESCE(
+    (SELECT CASE WHEN t.date IS NOT NULL AND t.date < date(work_sessions.started_at, 'localtime')
+                 THEN t.date ELSE NULL END
+       FROM tasks t WHERE t.id = work_sessions.task_id),
+    date(started_at, 'localtime'))
+ WHERE manual_sec IS NOT NULL AND day IS NULL;
+"#;
+
 const MIGRATION_V4: &str = r#"
 CREATE TABLE postponements (
     id         INTEGER PRIMARY KEY,
@@ -243,7 +262,11 @@ pub fn migrate(conn: &mut Connection) -> AppResult<()> {
         // früher gelöschte Vorlagen: Verlauf über den Namen wieder zuordnen
         crate::repo::recover_orphan_dailies(&tx)?;
     }
-    // Künftige Migrationen:  if version < 7 { tx.execute_batch(MIGRATION_V7)?; }
+    if version < 7 {
+        tx.execute_batch(MIGRATION_V7)?;
+        tx.execute_batch(BACKFILL_V7)?;
+    }
+    // Künftige Migrationen:  if version < 8 { tx.execute_batch(MIGRATION_V8)?; }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
     Ok(())

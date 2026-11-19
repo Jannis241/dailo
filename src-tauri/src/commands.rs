@@ -252,7 +252,14 @@ pub fn end_work_at(state: State<AppState>, id: i64, ended_at: String) -> AppResu
 /// Gearbeitete Zeit von Hand nachtragen oder korrigieren.
 #[tauri::command]
 pub fn set_worked_time(state: State<AppState>, id: i64, seconds: i64) -> AppResult<Task> {
-    state.with(|c| repo::set_worked_time(c, id, seconds))
+    let today = state.prepare_today()?;
+    state.with(|c| repo::set_worked_time(c, id, seconds, &today))
+}
+
+/// Arbeitssitzungen der Aufgaben, die an diesem Tag Zeit haben („geschafft“).
+#[tauri::command]
+pub fn work_for_day(state: State<AppState>, date: String) -> AppResult<Vec<FactWork>> {
+    state.with(|c| repo::work_for_day(c, &date))
 }
 
 /// Holt eine verschobene Aufgabe als offene Aufgabe an ihren alten Tag zurück.

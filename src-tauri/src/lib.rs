@@ -87,6 +87,7 @@ pub fn run() {
             commands::active_work,
             commands::end_work_at,
             commands::set_worked_time,
+            commands::work_for_day,
             commands::restore_postponed,
             commands::get_day_note,
             commands::set_day_note_text,

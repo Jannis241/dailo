@@ -29,16 +29,57 @@ export function splitSession(w: FactWork, now = Date.now()): { date: string; hou
   return out;
 }
 
-/** Gearbeitete Sekunden je Tag (Nachträge zählen am Tag, an dem sie eingetragen wurden). */
+/** Tag, an dem ein Nachtrag zählt (ältere Daten ohne gespeicherten Tag: Tag des Eintragens). */
+const manualDay = (w: FactWork) => w.day ?? dateOf(w.start);
+
+/**
+ * Gearbeitete Sekunden je Aufgabe und Tag – die eine Stelle, an der Zeit Tagen
+ * zugeordnet wird (für „geschafft“, Statistik und Erkenntnisse):
+ * - gemessene Sitzungen nach Uhrzeit, über Mitternacht aufgeteilt (laufende bis `now`)
+ * - Nachträge an ihrem Tag (Tag der Aufgabe, nie in der Zukunft)
+ * - Korrekturen nach unten ziehen zuerst an ihrem Tag ab, dann vom jüngsten Tag
+ *   rückwärts – nie unter 0. So ergibt die Summe aller Tage die Gesamtzeit.
+ */
+export function workByTaskDay(work: FactWork[], now = Date.now()): Map<number, Map<string, number>> {
+  const out = new Map<number, Map<string, number>>();
+  const of = (id: number) => {
+    let m = out.get(id);
+    if (!m) out.set(id, (m = new Map()));
+    return m;
+  };
+  const add = (m: Map<string, number>, d: string, s: number) => m.set(d, (m.get(d) ?? 0) + s);
+  const reductions: FactWork[] = [];
+  for (const w of work) {
+    if (!w.manual) for (const p of splitSession(w, now)) add(of(w.taskId), p.date, p.sec);
+    else if (w.seconds >= 0) add(of(w.taskId), manualDay(w), w.seconds);
+    else reductions.push(w);
+  }
+  for (const w of reductions) {
+    const m = of(w.taskId);
+    const own = manualDay(w);
+    let rest = -w.seconds;
+    for (const d of [own, ...[...m.keys()].filter((x) => x !== own).sort().reverse()]) {
+      if (rest <= 0) break;
+      const take = Math.min(m.get(d) ?? 0, rest);
+      if (take > 0) {
+        m.set(d, (m.get(d) ?? 0) - take);
+        rest -= take;
+      }
+    }
+  }
+  for (const m of out.values()) for (const [d, s] of m) if (s <= 0) m.delete(d);
+  return out;
+}
+
+/** Gearbeitete Sekunden je Tag (über alle Aufgaben). */
 export function workByDay(work: FactWork[], now = Date.now()): Map<string, number> {
   const m = new Map<string, number>();
-  for (const w of work) {
-    if (w.manual) m.set(dateOf(w.start), (m.get(dateOf(w.start)) ?? 0) + w.seconds);
-    else for (const p of splitSession(w, now)) m.set(p.date, (m.get(p.date) ?? 0) + p.sec);
-  }
-  for (const [d, s] of m) if (s <= 0) m.delete(d);
+  for (const days of workByTaskDay(work, now).values()) for (const [d, s] of days) m.set(d, (m.get(d) ?? 0) + s);
   return m;
 }
+
+/** Gearbeitete Sekunden an einem Tag (über alle Aufgaben). */
+export const workOnDay = (work: FactWork[], date: string, now = Date.now()) => workByDay(work, now).get(date) ?? 0;
 
 /** Gesamte gearbeitete Zeit je Aufgabe (alle Sitzungen, inkl. Korrekturen). */
 export function workByTask(work: FactWork[]): Map<number, number> {
@@ -77,22 +118,24 @@ export function workSummary(data: InsightData, from: string, to: string, now = D
   let sessionSec = 0;
   let longest: WorkSummary["longest"] = null;
   const sessionsOfTask = new Map<number, number>();
-  for (const w of data.work) {
-    const parts = w.manual
-      ? [{ date: dateOf(w.start), hour: -1, sec: w.seconds }]
-      : splitSession(w, now);
+  // Tage, Wochentage und Kategorien aus der gemeinsamen Zuordnung (inkl. Nachträgen)
+  for (const [taskId, perDay] of workByTaskDay(data.work, now)) {
     let inRange = 0;
-    for (const p of parts) {
-      if (p.date < from || p.date > to) continue;
-      inRange += p.sec;
-      days.set(p.date, (days.get(p.date) ?? 0) + p.sec);
-      if (p.hour >= 0) byHour[p.hour] += p.sec;
-      wdSum[weekdayOf(p.date)] += p.sec;
+    for (const [d, sec] of perDay) {
+      if (d < from || d > to) continue;
+      inRange += sec;
+      days.set(d, (days.get(d) ?? 0) + sec);
+      wdSum[weekdayOf(d)] += sec;
     }
     if (inRange) {
-      const c = tasks.get(w.taskId)?.categoryId ?? null;
+      const c = tasks.get(taskId)?.categoryId ?? null;
       cat.set(c, (cat.get(c) ?? 0) + inRange);
     }
+  }
+  // Uhrzeiten nur aus gemessenen Sitzungen (Nachträge haben keine)
+  for (const w of data.work) {
+    if (w.manual) continue;
+    for (const p of splitSession(w, now)) if (p.date >= from && p.date <= to) byHour[p.hour] += p.sec;
   }
   for (const w of timed) {
     const d = dateOf(w.start);

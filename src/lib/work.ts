@@ -58,21 +58,17 @@ export function toLocalInput(ms: number): string {
 }
 
 /**
- * Geschaffte Zeit einer Liste (z. B. heute): gemessene Zeit, wo gemessen wurde
- * (inkl. der gerade laufenden) – bei abgehakten Aufgaben ohne Messung die
- * geschätzte Dauer. Liefert Sekunden und wie viel davon gemessen ist.
+ * Geschaffte Zeit eines Tages: die an diesem Tag gemessene Zeit (über alle
+ * Aufgaben, siehe `workOnDay`) plus die Schätzung abgehakter Aufgaben der Liste,
+ * an denen nie Zeit gemessen wurde.
  */
 export function doneTime(
   tasks: Pick<Task, "done" | "durationMin" | "workedSec" | "runningSince">[],
-  now: number,
+  measuredSec: number,
 ): { sec: number; measuredSec: number; estimatedSec: number } {
-  let measuredSec = 0;
-  let estimatedSec = 0;
-  for (const t of tasks) {
-    const worked = liveSeconds(t, now);
-    if (worked > 0) measuredSec += worked;
-    else if (t.done && t.durationMin) estimatedSec += t.durationMin * 60;
-  }
+  const estimatedSec = tasks
+    .filter((t) => t.done && t.durationMin && t.workedSec <= 0 && t.runningSince === null)
+    .reduce((s, t) => s + t.durationMin! * 60, 0);
   return { sec: measuredSec + estimatedSec, measuredSec, estimatedSec };
 }
 
