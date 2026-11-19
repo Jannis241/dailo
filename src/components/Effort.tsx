@@ -1,5 +1,6 @@
 import { Clock, Gauge } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useSaveOnLeave } from "../lib/store";
 
 export function difficultyLabel(n: number): string {
   return n <= 3 ? "leicht" : n <= 6 ? "mittel" : n <= 8 ? "schwer" : "sehr schwer";
@@ -52,12 +53,12 @@ export function EffortFields({ difficulty, durationMin, onDifficulty, onDuration
     if (durationMin !== null && !DURATIONS.includes(durationMin)) setCustomText(String(durationMin));
   }, [durationMin]);
 
-  const commitCustom = () => {
+  const customSave = useSaveOnLeave(() => {
     const v = Math.round(Number(customText.replace(",", ".")));
     if (!customText.trim()) return;
     if (Number.isFinite(v) && v >= 1 && v <= 1440) onDuration(v);
     else setCustomText(durationMin ? String(durationMin) : "");
-  };
+  });
 
   return (
     <div className="space-y-3">
@@ -112,10 +113,13 @@ export function EffortFields({ difficulty, durationMin, onDifficulty, onDuration
           <label className={`inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11.5px] ${custom ? "bg-accent-soft text-ink" : "bg-surface-2 text-ink-3"}`}>
             <input
               value={customText}
-              onChange={(e) => setCustomText(e.target.value.replace(/[^\d]/g, "").slice(0, 4))}
-              onBlur={commitCustom}
+              onChange={(e) => {
+                setCustomText(e.target.value.replace(/[^\d]/g, "").slice(0, 4));
+                customSave.changed();
+              }}
+              onBlur={customSave.commit}
               onKeyDown={(e) => {
-                e.stopPropagation();
+                if (!e.metaKey) e.stopPropagation(); // ⌘-Kürzel (Ansicht wechseln, ⌘N) gelten auch beim Tippen
                 if (e.key === "Enter") (e.target as HTMLInputElement).blur();
               }}
               inputMode="numeric"

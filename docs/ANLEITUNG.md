@@ -63,7 +63,7 @@ Markiere, woran du gerade arbeitest – das trennt das Jetzt vom Rest und misst 
 - **Welche Aufgaben?** Aufgaben von heute (auch Daily Aufgaben) und allgemeine Aufgaben. Eine Aufgabe aus „Offen von früheren Tagen“ kommt beim Starten auf heute (der alte Tag zählt sie als verschoben). Bei einer Aufgabe eines zukünftigen Tages fragt Dailo, ob sie auf heute soll.
 - **Daily über Mitternacht:** Arbeitest du an einer Daily Aufgabe über Mitternacht hinaus, bleibt sie in Arbeit und steht bei „Offen von früheren Tagen“. Hakst du sie ab, zählt sie für ihren eigenen Tag. Beendest du sie, ohne abzuhaken, gilt sie als verpasst – die gemessene Zeit bleibt in der Statistik.
 - **Vergessen anzuhalten?** Die Zeit läuft auch weiter, wenn Dailo geschlossen ist. Läuft sie länger als 3 Stunden oder über Mitternacht, fragt Dailo nach: *Stimmt so, weiterlaufen* oder das tatsächliche Ende eintragen (*Ende übernehmen*, danach ist die Aufgabe pausiert).
-- **Nachtragen & korrigieren:** In der aufgeklappten Aufgabe steht unter *Gearbeitete Zeit* die bisherige Zeit (mit Vergleich zur Schätzung). *Nachtragen* bzw. *Korrigieren* nimmt Minuten („90“) oder Stunden:Minuten („1:30“) an. Gemessene Sitzungen bleiben dabei erhalten; gespeichert wird nur die Differenz.
+- **Nachtragen & korrigieren:** In der aufgeklappten Aufgabe steht unter *Gearbeitete Zeit* die bisherige Zeit (mit Vergleich zur Schätzung). **Doppelklick auf die Zeit** (oder Tab + Enter) macht sie direkt bearbeitbar: Minuten („90“) oder Stunden:Minuten („1:30“), **Enter** speichert, **Esc** bricht ab. Gemessene Sitzungen bleiben dabei erhalten; gespeichert wird nur die Differenz – und nur, wenn du wirklich etwas geändert hast.
 - In der Statistik zählt Arbeitszeit an dem Tag und zu der Uhrzeit, an dem du tatsächlich gearbeitet hast. Der Vergleich *Schätzung vs. Realität* nutzt die gesamte Zeit einer Aufgabe.
 
 ### Überspringen – bewusst nicht gemacht
@@ -121,7 +121,7 @@ Normale Aufgaben bleiben an ihrem Tag. In **Heute** erscheint oben dezent „Off
 | Kürzel | Aktion |
 |---|---|
 | ⌘N | Neue Aufgabe |
-| ⌘1 – ⌘6 | Bereich wechseln |
+| ⌘1 – ⌘6 | Bereich wechseln (auch während du in einem Feld tippst – nichts geht verloren) |
 | ← / → | Vorheriger / nächster Tag (Wochenübersicht) |
 | Enter | Aufgabe anlegen · Aufgabe auf-/zuklappen |
 | Esc | Eingabe, Vorschläge oder Menü schließen · Auswahl aufheben |

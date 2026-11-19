@@ -12,7 +12,7 @@ import { EmptyState, Page, ViewHeader } from "../components/Layout";
 import { SubtaskList } from "../components/SubtaskList";
 import { NotesField, SectionLabel } from "../components/TaskItem";
 import { api } from "../lib/api";
-import { attempt, useLive, useStore } from "../lib/store";
+import { attempt, useLive, useSaveOnLeave, useStore } from "../lib/store";
 import type { Template } from "../lib/types";
 
 export function DailyView() {
@@ -242,23 +242,27 @@ function TemplateTitle({ template }: { template: Template }) {
   useEffect(() => {
     if (document.activeElement !== ref.current) setValue(template.title);
   }, [template.title]);
-  const commit = () => {
+  const leave = useSaveOnLeave(() => {
     const v = value.trim();
     if (!v) setValue(template.title);
     else if (v !== template.title) attempt(() => api.updateTemplateTitle(template.id, v));
-  };
+  });
   return (
     <input
       ref={ref}
       value={value}
       aria-label="Titel"
-      onChange={(e) => setValue(e.target.value)}
+      onChange={(e) => {
+        setValue(e.target.value);
+        leave.changed();
+      }}
       onClick={(e) => e.stopPropagation()}
-      onBlur={commit}
+      onBlur={leave.commit}
       onKeyDown={(e) => {
-        e.stopPropagation();
+        if (!e.metaKey) e.stopPropagation(); // ⌘-Kürzel (Ansicht wechseln, ⌘N) gelten auch beim Tippen
         if (e.key === "Enter") ref.current?.blur();
         if (e.key === "Escape") {
+          leave.cancel();
           setValue(template.title);
           setTimeout(() => ref.current?.blur());
         }

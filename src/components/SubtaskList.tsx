@@ -5,6 +5,7 @@ import { GripVertical, Plus, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { Checkbox } from "./Checkbox";
+import { useSaveOnLeave } from "../lib/store";
 
 export interface SubItem {
   id: number;
@@ -61,11 +62,14 @@ function SubtaskRow({
   const [value, setValue] = useState(item.title);
   useEffect(() => setValue(item.title), [item.title]);
 
-  const commit = () => {
-    setEditing(false);
+  const leave = useSaveOnLeave(() => {
     const v = value.trim();
     if (v && v !== item.title) onRename(item.id, v);
     else setValue(item.title);
+  });
+  const commit = () => {
+    setEditing(false);
+    leave.commit();
   };
 
   return (
@@ -97,12 +101,16 @@ function SubtaskRow({
             <input
               autoFocus
               value={value}
-              onChange={(e) => setValue(e.target.value)}
+              onChange={(e) => {
+                setValue(e.target.value);
+                leave.changed();
+              }}
               onBlur={commit}
               onKeyDown={(e) => {
                 if (e.key === "Enter") commit();
                 if (e.key === "Escape") {
                   e.stopPropagation();
+                  leave.cancel();
                   setValue(item.title);
                   setEditing(false);
                 }

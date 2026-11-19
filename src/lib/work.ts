@@ -75,3 +75,19 @@ export function doneTime(
   }
   return { sec: measuredSec + estimatedSec, measuredSec, estimatedSec };
 }
+
+/** „90“ = Minuten, „1:30“ = Stunden:Minuten → Sekunden (null = ungültig) */
+export function parseWorked(input: string): number | null {
+  const v = input.trim().replace(",", ".");
+  if (!v) return null;
+  const m = v.includes(":")
+    ? v.split(":").reduce((acc, x, i) => (i === 0 ? Number(x || 0) * 60 : acc + Number(x || 0)), 0)
+    : Number(v);
+  return Number.isFinite(m) && m >= 0 ? Math.round(m * 60) : null;
+}
+
+/** Sekunden als Eingabewert: „45“ bzw. „1:30“ */
+export const workedInput = (sec: number) => {
+  const m = Math.round(sec / 60);
+  return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}` : String(m);
+};

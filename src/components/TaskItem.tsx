@@ -7,11 +7,11 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import { Fragment, memo, useEffect, useRef, useState, type HTMLAttributes } from "react";
 import { completeToday, copyToDay, deleteTask, moveTask, pauseWork, skipTasks, startWork, stopWork, unskipTask } from "../lib/actions";
-import { formatClock, formatWorked, liveSeconds, useNow } from "../lib/work";
+import { formatClock, formatWorked, liveSeconds, parseWorked, useNow, workedInput } from "../lib/work";
 import { api } from "../lib/api";
 import { addDays, formatRelative, formatShort } from "../lib/dates";
 import { SKIP_REASONS, canSkip, reasonLabel } from "../lib/skip";
-import { attempt, useStore, useTextSaver } from "../lib/store";
+import { attempt, useSaveOnLeave, useStore, useTextSaver } from "../lib/store";
 import type { SkipReason, Task } from "../lib/types";
 import { CategoryChips, CategoryLabel } from "./CategoryPicker";
 import { Checkbox } from "./Checkbox";
@@ -342,20 +342,22 @@ function WorkControl({ task, checked }: { task: Task; checked: boolean }) {
 }
 
 /** Gearbeitete Zeit in den Details – nachtragen oder korrigieren. */
+/** Gearbeitete Zeit in den Details – Doppelklick auf die Zeit zum Nachtragen oder Korrigieren. */
 function WorkTimeField({ task }: { task: Task }) {
   const now = useNow(task.runningSince !== null);
   const sec = liveSeconds(task, now);
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
   const est = task.durationMin ? task.durationMin * 60 : null;
-  const save = () => {
-    setEditing(false);
-    const v = value.trim().replace(",", ".");
-    if (!v) return;
-    // „90“ = Minuten, „1:30“ = Stunden:Minuten
-    const m = v.includes(":") ? v.split(":").reduce((h, x, i) => (i === 0 ? Number(x) * 60 : h + Number(x)), 0) : Number(v);
-    if (!Number.isFinite(m) || m < 0) return;
-    attempt(() => api.setWorkedTime(task.id, Math.round(m * 60)));
+  // gespeichert wird nur, was geändert wurde (unverändert bestätigt würde aus
+  // Rundung sonst eine Korrektur entstehen); Esc bricht sicher ab
+  const leave = useSaveOnLeave(() => {
+    const s = parseWorked(value);
+    if (s !== null) attempt(() => api.setWorkedTime(task.id, s));
+  });
+  const startEdit = () => {
+    setValue(sec > 0 ? workedInput(sec) : "");
+    setEditing(true);
   };
   return (
     <section>
@@ -364,14 +366,21 @@ function WorkTimeField({ task }: { task: Task }) {
         {editing ? (
           <input
             autoFocus
+            onFocus={(e) => e.currentTarget.select()}
             value={value}
-            onChange={(e) => setValue(e.target.value)}
-            onBlur={save}
+            onChange={(e) => {
+              setValue(e.target.value);
+              leave.changed();
+            }}
+            onBlur={() => {
+              setEditing(false);
+              leave.commit();
+            }}
             onKeyDown={(e) => {
-              e.stopPropagation();
+              if (!e.metaKey) e.stopPropagation(); // ⌘-Kürzel (Ansicht wechseln, ⌘N) gelten auch beim Tippen
               if (e.key === "Enter") e.currentTarget.blur();
               if (e.key === "Escape") {
-                setValue("");
+                leave.cancel();
                 setEditing(false);
               }
             }}
@@ -380,8 +389,24 @@ function WorkTimeField({ task }: { task: Task }) {
             className="tabular h-7 w-[150px] rounded-lg border border-line-strong bg-surface-2 px-2 text-[13px] outline-none focus:border-accent"
           />
         ) : (
-          <span className="tabular font-medium text-ink" data-testid="worked-total">
-            {sec > 0 ? formatWorked(sec) : "Noch nichts gemessen"}
+          <span
+            role="button"
+            tabIndex={0}
+            data-testid="worked-total"
+            title={sec > 0 ? "Doppelklick zum Bearbeiten" : "Doppelklick zum Nachtragen"}
+            aria-label={`Gearbeitete Zeit: ${sec > 0 ? formatWorked(sec) : "noch nichts gemessen"} – Enter zum Bearbeiten`}
+            onDoubleClick={startEdit}
+            onKeyDown={(e) => {
+              if (!e.metaKey) e.stopPropagation(); // ⌘-Kürzel (Ansicht wechseln, ⌘N) gelten auch beim Tippen
+              if (e.key === "Enter") startEdit();
+            }}
+            className="tabular -mx-1.5 inline-flex h-7 cursor-text select-none items-center rounded-md px-1.5 font-medium text-ink transition-colors hover:bg-surface-2"
+          >
+            {sec > 0 ? (
+              formatWorked(sec)
+            ) : (
+              <span className="font-normal text-ink-3">Noch nichts gemessen · Doppelklick zum Nachtragen</span>
+            )}
           </span>
         )}
         {est && sec > 0 && !editing && (
@@ -389,19 +414,7 @@ function WorkTimeField({ task }: { task: Task }) {
             geschätzt {formatWorked(est)} · {Math.round((sec / est) * 100)} %
           </span>
         )}
-        {!editing && (
-          <button
-            type="button"
-            onClick={() => {
-              setValue(String(Math.round(sec / 60)));
-              setEditing(true);
-            }}
-            className="inline-flex h-7 items-center rounded-lg px-2 text-[12px] font-medium text-ink-2 hover:bg-surface-2 hover:text-ink"
-          >
-            {sec > 0 ? "Korrigieren" : "Nachtragen"}
-          </button>
-        )}
-        {editing && <span className="text-[12px] text-ink-3">Minuten oder Std:Min, Enter speichert</span>}
+        {editing && <span className="text-[12px] text-ink-3">Minuten oder Std:Min · Enter speichert · Esc bricht ab</span>}
       </div>
     </section>
   );
@@ -413,23 +426,27 @@ function TitleInput({ task }: { task: Task }) {
   useEffect(() => {
     if (document.activeElement !== ref.current) setValue(task.title);
   }, [task.title]);
-  const commit = () => {
+  const leave = useSaveOnLeave(() => {
     const v = value.trim();
     if (!v) setValue(task.title);
     else if (v !== task.title) attempt(() => api.updateTaskTitle(task.id, v));
-  };
+  });
   return (
     <input
       ref={ref}
       value={value}
       aria-label="Titel"
-      onChange={(e) => setValue(e.target.value)}
+      onChange={(e) => {
+        setValue(e.target.value);
+        leave.changed();
+      }}
       onClick={(e) => e.stopPropagation()}
-      onBlur={commit}
+      onBlur={leave.commit}
       onKeyDown={(e) => {
-        e.stopPropagation();
+        if (!e.metaKey) e.stopPropagation(); // ⌘-Kürzel (Ansicht wechseln, ⌘N) gelten auch beim Tippen
         if (e.key === "Enter") ref.current?.blur();
         if (e.key === "Escape") {
+          leave.cancel();
           setValue(task.title);
           setTimeout(() => ref.current?.blur());
         }
@@ -524,18 +541,21 @@ export function NotesField({ value, onSave }: { value: string; onSave: (v: strin
   const ref = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<number | undefined>(undefined);
   const latest = useRef(value);
+  // zuletzt getippter Text – beim Entfernen des Feldes ist es selbst nicht mehr lesbar
+  const typed = useRef(value);
   const save = useTextSaver(onSave);
   useEffect(() => {
     if (document.activeElement !== ref.current) {
       setText(value);
       latest.current = value;
+      typed.current = value;
     }
   }, [value]);
   /** beim Tippen still speichern, beim Verlassen (`final`) mit Aktualisierung aller Ansichten */
   const flush = (final: boolean) => {
     window.clearTimeout(timer.current);
     timer.current = undefined;
-    const changed = ref.current && ref.current.value !== latest.current ? ref.current.value : null;
+    const changed = typed.current !== latest.current ? typed.current : null;
     if (changed !== null) latest.current = changed;
     save(changed, final);
   };
@@ -551,12 +571,13 @@ export function NotesField({ value, onSave }: { value: string; onSave: (v: strin
       aria-label="Notizen"
       onChange={(e) => {
         setText(e.target.value);
+        typed.current = e.target.value;
         window.clearTimeout(timer.current);
         timer.current = window.setTimeout(() => flush(false), 600);
       }}
       onBlur={() => flush(true)}
       onKeyDown={(e) => {
-        e.stopPropagation();
+        if (!e.metaKey) e.stopPropagation(); // ⌘-Kürzel (Ansicht wechseln, ⌘N) gelten auch beim Tippen
         if (e.key === "Escape") ref.current?.blur();
       }}
       className="block max-h-[40vh] min-h-[22px] w-full resize-none bg-transparent text-[13px] leading-relaxed text-ink-2 outline-none placeholder:text-ink-3"

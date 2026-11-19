@@ -21,6 +21,8 @@ export function DayNote({ date }: { date: string }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<number | undefined>(undefined);
   const latest = useRef("");
+  // zuletzt getippter Text – beim Entfernen des Feldes ist es selbst nicht mehr lesbar
+  const typed = useRef("");
   const save = useTextSaver((v) => api.setDayNoteText(date, v));
 
   // Stand vom Server übernehmen – aber nie, während hier getippt wird
@@ -28,6 +30,7 @@ export function DayNote({ date }: { date: string }) {
     if (!loaded || document.activeElement === ref.current) return;
     setText(serverText);
     latest.current = serverText;
+    typed.current = serverText;
   }, [loaded, serverText]);
 
   // Feld wächst mit dem Text
@@ -42,8 +45,7 @@ export function DayNote({ date }: { date: string }) {
   const flush = (final: boolean) => {
     window.clearTimeout(timer.current);
     timer.current = undefined;
-    const v = ref.current?.value;
-    const changed = v !== undefined && v !== latest.current ? v : null;
+    const changed = typed.current !== latest.current ? typed.current : null;
     if (changed !== null) latest.current = changed;
     save(changed, final);
   };
@@ -101,12 +103,13 @@ export function DayNote({ date }: { date: string }) {
         }
         onChange={(e) => {
           setText(e.target.value);
+          typed.current = e.target.value;
           window.clearTimeout(timer.current);
           timer.current = window.setTimeout(() => flush(false), 700);
         }}
         onBlur={() => flush(true)}
         onKeyDown={(e) => {
-          e.stopPropagation();
+          if (!e.metaKey) e.stopPropagation(); // ⌘-Kürzel (Ansicht wechseln, ⌘N) gelten auch beim Tippen
           if (e.key === "Escape") ref.current?.blur();
         }}
         className="mt-2 block min-h-[72px] w-full resize-none overflow-hidden bg-transparent text-[14px] leading-relaxed text-ink outline-none placeholder:text-ink-3"

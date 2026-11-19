@@ -545,11 +545,46 @@ try {
   // von Hand korrigieren
   await row("Lesen").getByText("Lesen", { exact: true }).click();
   await wait(300);
-  await row("Lesen").getByRole("button", { name: "Korrigieren" }).click();
+  check(!(await row("Lesen").getByRole("button", { name: /Korrigieren|Nachtragen/ }).count()), "Kein extra Knopf zum Korrigieren");
+  const total = row("Lesen").getByTestId("worked-total");
+  const shown = await total.textContent();
+  // Doppelklick, unverändert bestätigen → keine Korrektur
+  await total.dblclick();
+  check(await main.getByLabel("Gearbeitete Minuten").isVisible(), "Doppelklick auf die Zeit öffnet die Bearbeitung");
+  await main.getByLabel("Gearbeitete Minuten").press("Enter");
+  await wait(300);
+  check((await total.textContent()) === shown, `Unverändert bestätigt: Zeit bleibt (${shown})`);
+  // Esc bricht ab
+  await total.dblclick();
+  await main.getByLabel("Gearbeitete Minuten").fill("999");
+  await main.getByLabel("Gearbeitete Minuten").press("Escape");
+  await wait(300);
+  check((await total.textContent()) === shown, "Esc bricht die Bearbeitung ab");
+  await total.dblclick();
   await main.getByLabel("Gearbeitete Minuten").fill("45");
   await main.getByLabel("Gearbeitete Minuten").press("Enter");
   await wait(400);
-  check((await row("Lesen").getByTestId("worked-total").textContent()) === "45 min", "Gearbeitete Zeit von Hand korrigiert");
+  check((await total.textContent()) === "45 min", "Gearbeitete Zeit per Doppelklick korrigiert");
+  // Titel ändern und sofort per ⌘3 die Ansicht wechseln: Änderung bleibt
+  await row("Lesen").getByLabel("Titel").fill("Lesen (Buch)");
+  await page.keyboard.press("Meta+3");
+  await wait(300);
+  await page.keyboard.press("Meta+1");
+  await wait(400);
+  check((await row("Lesen (Buch)").count()) === 1, "Titeländerung bleibt beim Ansichtswechsel per Tastatur erhalten");
+  await row("Lesen (Buch)").locator("[aria-expanded]").first().click();
+  await wait(300);
+  await row("Lesen (Buch)").getByLabel("Notizen").fill("Kapitel 3");
+  await page.keyboard.press("Meta+3");
+  await wait(300);
+  await page.keyboard.press("Meta+1");
+  await wait(400);
+  await row("Lesen (Buch)").locator("[aria-expanded]").first().click();
+  await wait(300);
+  check((await row("Lesen (Buch)").getByLabel("Notizen").inputValue()) === "Kapitel 3", "Notiz bleibt beim sofortigen Ansichtswechsel erhalten");
+  await row("Lesen (Buch)").getByLabel("Titel").fill("Lesen");
+  await row("Lesen (Buch)").getByLabel("Titel").press("Enter");
+  await wait(300);
   await row("Lesen").getByRole("button", { name: "Zuklappen" }).click();
   await wait(250);
   // Abhaken beendet „In Arbeit“

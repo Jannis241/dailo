@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { doneTime } from "./work";
+import { doneTime, parseWorked, workedInput } from "./work";
 
 const t = (p: Partial<{ done: boolean; durationMin: number | null; workedSec: number; runningSince: string | null }>) => ({
   done: false, durationMin: null, workedSec: 0, runningSince: null, ...p,
@@ -24,5 +24,22 @@ describe("Geschaffte Zeit", () => {
   it("die laufende Zeit zählt live mit", () => {
     const r = doneTime([t({ workedSec: 60, runningSince: "2026-11-19T11:50:00Z", durationMin: 30 })], now);
     expect(r.sec).toBe(60 + 600);
+  });
+});
+
+describe("Gearbeitete Zeit eingeben", () => {
+  it("versteht Minuten und Std:Min", () => {
+    expect(parseWorked("90")).toBe(5400);
+    expect(parseWorked(" 1:30 ")).toBe(5400);
+    expect(parseWorked("1,5")).toBe(90);
+    expect(parseWorked("2:")).toBe(7200);
+    expect(parseWorked("")).toBeNull();
+    expect(parseWorked("abc")).toBeNull();
+    expect(parseWorked("-5")).toBeNull();
+  });
+  it("zeigt den Startwert lesbar an", () => {
+    expect(workedInput(45 * 60)).toBe("45");
+    expect(workedInput(105 * 60)).toBe("1:45");
+    expect(workedInput(60 * 60)).toBe("1:00");
   });
 });

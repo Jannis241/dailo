@@ -272,6 +272,41 @@ export function useTextSaver(write: (v: string) => Promise<unknown>) {
   };
 }
 
+/**
+ * Für Felder, die beim Verlassen speichern: Wird das Feld entfernt, ohne dass
+ * es verlassen wurde (z. B. Ansicht per ⌘1–⌘6 gewechselt), wird trotzdem
+ * gespeichert – aber nie doppelt und nur, wenn sich etwas geändert hat.
+ * `changed()` beim Tippen, `commit()` beim Verlassen/Enter, `cancel()` bei Esc.
+ */
+export function useSaveOnLeave(save: () => void) {
+  const dirty = useRef(false);
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(
+    () => () => {
+      if (dirty.current) {
+        dirty.current = false;
+        saveRef.current();
+      }
+    },
+    [],
+  );
+  return {
+    changed: () => {
+      dirty.current = true;
+    },
+    /** speichert nur, wenn seit dem letzten Speichern etwas geändert wurde */
+    commit: () => {
+      if (!dirty.current) return;
+      dirty.current = false;
+      saveRef.current();
+    },
+    cancel: () => {
+      dirty.current = false;
+    },
+  };
+}
+
 /** Wie `mutate`, liefert aber nur, ob die Änderung geklappt hat. */
 export async function attempt(action: () => Promise<unknown>): Promise<boolean> {
   const { refresh, toast } = useStore.getState();
