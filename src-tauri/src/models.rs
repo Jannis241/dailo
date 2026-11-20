@@ -1,7 +1,14 @@
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use ts_rs::TS;
+
+// Jede Struktur hier ist Teil der Schnittstelle zur Oberfläche. `ts(export)`
+// erzeugt beim Testen die passenden TypeScript-Typen in src/lib/generated –
+// so können Rust und TypeScript nicht auseinanderlaufen.
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct Category {
     pub id: i64,
     pub name: String,
@@ -11,6 +18,7 @@ pub struct Category {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct Subtask {
     pub id: i64,
     pub task_id: i64,
@@ -21,6 +29,7 @@ pub struct Subtask {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct Task {
     pub id: i64,
     pub title: String,
@@ -31,6 +40,7 @@ pub struct Task {
     pub done: bool,
     pub position: i64,
     /// "manual" oder "daily"
+    #[cfg_attr(test, ts(type = "\"manual\" | \"daily\""))]
     pub kind: String,
     pub template_id: Option<i64>,
     pub source_task_id: Option<i64>,
@@ -44,6 +54,7 @@ pub struct Task {
     /// bewusst nicht gemacht („Übersprungen“)
     pub skipped: bool,
     /// "time" | "obsolete" | "motivation" | "other"
+    #[cfg_attr(test, ts(type = "\"time\" | \"obsolete\" | \"motivation\" | \"other\" | null"))]
     pub skip_reason: Option<String>,
     /// gerade in Arbeit (läuft oder pausiert) – höchstens eine Aufgabe
     pub in_progress: bool,
@@ -59,6 +70,7 @@ pub struct Task {
 /// Aufgabe übernommen werden können.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct TaskPreset {
     /// Titel der Quell-Aufgabe (ohne Leerzeichen am Rand)
     pub title: String,
@@ -73,6 +85,7 @@ pub struct TaskPreset {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct TemplateSubtask {
     pub id: i64,
     pub template_id: i64,
@@ -82,6 +95,7 @@ pub struct TemplateSubtask {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct Template {
     pub id: i64,
     pub title: String,
@@ -98,6 +112,7 @@ pub struct Template {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct DaySummary {
     pub date: String,
     pub total: i64,
@@ -110,6 +125,7 @@ pub struct DaySummary {
 /// Eine Aufgabe, die von diesem Tag weg verschoben wurde (zählt dort als nicht geschafft).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct Postponed {
     pub task_id: i64,
     pub title: String,
@@ -124,6 +140,7 @@ pub struct Postponed {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct DayNote {
     pub date: String,
     pub text: String,
@@ -135,10 +152,12 @@ pub struct DayNote {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct BackupInfo {
     pub name: String,
     pub path: String,
     /// "auto" oder "safety"
+    #[cfg_attr(test, ts(type = "\"auto\" | \"safety\""))]
     pub kind: String,
     pub size: u64,
     pub modified: String,
@@ -146,6 +165,7 @@ pub struct BackupInfo {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct DataInfo {
     pub data_dir: String,
     pub db_path: String,
@@ -155,6 +175,7 @@ pub struct DataInfo {
 /// Kennzahlen eines Kalendertags (für Statistiken).
 #[derive(Debug, Clone, Serialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct DayStat {
     pub date: String,
     /// Aufgaben an diesem Tag (inkl. Daily Aufgaben)
@@ -177,6 +198,7 @@ pub struct DayStat {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct CategoryStat {
     pub category_id: Option<i64>,
     pub done: i64,
@@ -185,6 +207,7 @@ pub struct CategoryStat {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct TemplateStat {
     pub template_id: i64,
     pub title: String,
@@ -202,6 +225,7 @@ pub struct TemplateStat {
 /// Anzahl übersprungener Aufgaben, gruppiert nach Kategorie oder Titel.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct SkipGroup {
     pub category_id: Option<i64>,
     pub title: String,
@@ -213,6 +237,7 @@ pub struct SkipGroup {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct Stats {
     pub today: String,
     pub first_use: String,
@@ -246,6 +271,7 @@ pub struct Stats {
 /// Eine Aufgabe in kompakter Form – Grundlage der lokal berechneten Erkenntnisse.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct FactTask {
     pub id: i64,
     pub date: Option<String>,
@@ -256,6 +282,7 @@ pub struct FactTask {
     pub skipped: bool,
     /// lokale Zeit des Überspringens, "YYYY-MM-DD HH:MM"
     pub skipped_at: Option<String>,
+    #[cfg_attr(test, ts(type = "\"time\" | \"obsolete\" | \"motivation\" | \"other\" | null"))]
     pub skip_reason: Option<String>,
     /// lokales Erstellungsdatum
     pub created: String,
@@ -274,6 +301,7 @@ pub struct FactTask {
 /// Zähler der Seitenleiste.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct OpenCounts {
     pub today: i64,
     pub general: i64,
@@ -282,6 +310,7 @@ pub struct OpenCounts {
 /// Minuten an einem Tag.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct DayMinutes {
     pub date: String,
     pub minutes: i64,
@@ -289,6 +318,7 @@ pub struct DayMinutes {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct FactMissed {
     pub date: String,
     pub template_id: Option<i64>,
@@ -297,6 +327,7 @@ pub struct FactMissed {
 /// Eine Verschiebung: die Aufgabe war an `from` geplant und wurde weggeschoben.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct FactPostponed {
     pub task_id: i64,
     pub from: String,
@@ -316,6 +347,7 @@ pub struct FactPostponed {
 /// keine Uhrzeit-Spanne; `seconds` kann dort auch negativ sein (Korrektur).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct FactWork {
     pub task_id: i64,
     /// lokale Zeit `YYYY-MM-DDTHH:MM:SS` (bei Nachträgen: Zeitpunkt des Eintrags)
@@ -329,6 +361,7 @@ pub struct FactWork {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct FactMood {
     pub date: String,
     pub mood: i64,
@@ -336,6 +369,7 @@ pub struct FactMood {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct InsightData {
     pub today: String,
     pub first_use: String,

@@ -1,13 +1,19 @@
-// Erzeugt die Screenshots für das README aus Demo-Daten (nie aus echten Daten).
-//   npm run build && node scripts/readme-screenshots.mjs
+// Erzeugt die Screenshots für das README aus Demo-Daten (nie aus echten Daten) –
+// mit dem echten Backend als Test-Server und einer eigenen Datenbank im Temp-Ordner.
+//   npm run build && npm run screenshots
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { webkit } from "playwright";
+import { demoSql, shiftBrowserClock, startBackend } from "./test-backend.mjs";
 
 const PORT = 4183;
 const OUT = new URL("../docs/screenshots/", import.meta.url).pathname;
 mkdirSync(OUT, { recursive: true });
 
+const dataDir = mkdtempSync(join(tmpdir(), "dailo-screens-"));
+const backend = await startBackend({ port: 4192, dir: dataDir, today: "2026-11-18" });
 const server = spawn("npx", ["vite", "preview", "--port", String(PORT), "--strictPort"], {
   stdio: "pipe",
   cwd: new URL("..", import.meta.url).pathname,
@@ -21,7 +27,10 @@ const browser = await webkit.launch();
 try {
   for (const scheme of ["light", "dark"]) {
     const ctx = await browser.newContext({ viewport: { width: 1180, height: 780 }, deviceScaleFactor: 2, colorScheme: scheme });
-    await ctx.addInitScript(() => (window.__DAILO_TODAY__ = "2026-11-18"));
+    await ctx.addInitScript((url) => (window.__DAILO_BACKEND__ = url), backend.url);
+    await backend.reset("2026-11-18");
+    await backend.exec(demoSql("2026-11-18", 125));
+    await shiftBrowserClock(ctx, backend.offsetMs());
     const page = await ctx.newPage();
     const main = page.locator("main");
     const nav = (l) => page.getByRole("navigation").getByRole("button", { name: l });
@@ -32,13 +41,6 @@ try {
     };
 
     await page.goto(`http://localhost:${PORT}/`);
-    await page.waitForTimeout(500);
-    await page.evaluate(() => {
-      localStorage.clear();
-      window.__dailoReset?.();
-      window.__dailoSeedDemo?.(125);
-    });
-    await page.reload();
     await page.getByRole("heading", { name: "18. November" }).waitFor();
 
     // Heute mit ein paar Aufgaben
@@ -70,7 +72,7 @@ try {
     // „In Arbeit“: seit 25 Minuten an der Präsentation
     await main.locator('[data-task-title="Präsentation vorbereiten"]').hover();
     await main.getByRole("button", { name: "An „Präsentation vorbereiten“ arbeiten" }).click();
-    await page.evaluate(() => window.__dailoBackdateWork?.(25 * 60 + 12));
+    await backend.backdateWork(25 * 60 + 12);
     await page.reload();
     await page.getByRole("heading", { name: "18. November" }).waitFor();
     await page.waitForTimeout(700);
@@ -105,5 +107,7 @@ try {
 } finally {
   await browser.close();
   server.kill();
+  backend.stop();
+  rmSync(dataDir, { recursive: true, force: true });
 }
 console.log("Screenshots gespeichert in docs/screenshots/");

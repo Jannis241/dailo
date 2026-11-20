@@ -1,15 +1,23 @@
-// UI-Test: startet die gebaute Oberfläche (mit In-Memory-Backend) in WebKit –
-// der Engine des macOS-Fensters – klickt alle Kernabläufe durch und erstellt Screenshots.
+// UI-Test: startet die gebaute Oberfläche in WebKit – der Engine des
+// macOS-Fensters – mit dem echten Rust-Backend (als Test-Server, eigene
+// Datenbank in einem Temp-Ordner), klickt alle Kernabläufe durch und erstellt Screenshots.
 //   npm run build && npm run test:e2e
+// Beim ersten Lauf wird der Test-Server kompiliert (ein paar Minuten).
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { webkit } from "playwright";
+import { demoSql, setBrowserClock, shiftBrowserClock, startBackend } from "./test-backend.mjs";
 
 const PORT = 4179;
 const APP_URL = `http://localhost:${PORT}/`;
 const SHOTS = new URL("../screenshots/", import.meta.url).pathname;
 mkdirSync(SHOTS, { recursive: true });
 
+const dataDir = mkdtempSync(join(tmpdir(), "dailo-e2e-"));
+console.log("Starte das Backend (Test-Server) …");
+const backend = await startBackend({ port: 4191, dir: dataDir, today: "2026-11-18" });
 const server = spawn("npx", ["vite", "preview", "--port", String(PORT), "--strictPort"], { stdio: "pipe" });
 await new Promise((res, rej) => {
   server.stdout.on("data", (d) => String(d).includes(String(PORT)) && res());
@@ -19,7 +27,9 @@ await new Promise((res, rej) => {
 
 let failures = 0;
 let passed = 0;
+let lastCheck = "Start";
 function check(cond, msg) {
+  lastCheck = msg;
   if (cond) {
     passed++;
     console.log("  ✓", msg);
@@ -31,13 +41,16 @@ function check(cond, msg) {
 
 const browser = await webkit.launch();
 const ctx = await browser.newContext({ viewport: { width: 1120, height: 760 }, colorScheme: "light", deviceScaleFactor: 2 });
-await ctx.addInitScript(() => {
-  window.__DAILO_TODAY__ = sessionStorage.getItem("fakeToday") || "2026-11-18";
-});
+// die Oberfläche spricht mit dem Test-Server statt mit der App
+await ctx.addInitScript((url) => {
+  window.__DAILO_BACKEND__ = url;
+}, backend.url);
+// Browser-Uhr = Backend-Uhr (beide um dieselben Tage auf das feste „heute“ verschoben)
+await shiftBrowserClock(ctx, backend.offsetMs());
 const page = await ctx.newPage();
 const errors = [];
-page.on("pageerror", (e) => errors.push(String(e)));
-page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+page.on("pageerror", (e) => errors.push(`${String(e)} (nach: ${lastCheck})`));
+page.on("console", (m) => m.type() === "error" && errors.push(`${m.text()} (nach: ${lastCheck})`));
 
 const shot = (name) => page.screenshot({ path: `${SHOTS}${name}.png` });
 const wait = (ms) => page.waitForTimeout(ms);
@@ -52,12 +65,9 @@ async function addTask(placeholder, title) {
 }
 
 try {
+  // frischer Browser-Kontext (leerer Speicher) + frische Datenbank
+  await backend.reset("2026-11-18");
   await page.goto(APP_URL);
-  await page.evaluate(() => {
-    localStorage.clear();
-    window.__dailoReset?.();
-  });
-  await page.reload();
   await page.getByRole("heading", { name: "18. November" }).waitFor();
 
   console.log("Daily Aufgaben");
@@ -186,15 +196,15 @@ try {
   check(!(await row("Einkaufen").count()), "„Einkaufen“ ist aus heute verschwunden");
   check(await page.locator("[aria-live] span", { hasText: "Verschoben auf morgen" }).isVisible(), "Rückmeldung nach dem Verschieben");
   check(
-    await main.getByTestId("section-übersprungen").locator('[data-postponed-title="Einkaufen"]').getByText("Verschoben auf morgen").isVisible(),
-    "Verschobene Aufgabe erscheint heute unter „Übersprungen“",
+    await main.getByTestId("section-nicht-gemacht").locator('[data-postponed-title="Einkaufen"]').getByText("Verschoben auf morgen").isVisible(),
+    "Verschobene Aufgabe erscheint heute unter „Nicht gemacht“",
   );
   check(await main.getByTestId("progress").getByText(/1 verschoben/).isVisible(), "Tagesfortschritt zählt Verschobenes als nicht geschafft");
   // Zurückholen (auch nach Ablauf der Meldung) und das wieder rückgängig machen
-  await main.getByTestId("section-übersprungen").getByRole("button", { name: "Zurückholen" }).click();
+  await main.getByTestId("section-nicht-gemacht").getByRole("button", { name: "Zurückholen" }).click();
   await wait(400);
   check(await row("Einkaufen").isVisible(), "„Zurückholen“ bringt die Aufgabe als offen zurück");
-  check(!(await main.getByTestId("section-übersprungen").count()), "… und sie zählt nicht mehr als verschoben");
+  check(!(await main.getByTestId("section-nicht-gemacht").count()), "… und sie zählt nicht mehr als verschoben");
   check(!(await main.getByTestId("progress").getByText(/verschoben/).count()), "Tagesfortschritt ohne Verschobenes");
   await page.locator("[aria-live]").getByRole("button", { name: "Rückgängig" }).last().click();
   await wait(400);
@@ -307,7 +317,8 @@ try {
   await main.getByPlaceholder("Unteraufgabe hinzufügen").press("Enter");
   await wait(150);
   await row("Fahrrad reparieren").getByRole("button", { name: "Aktionen", exact: true }).click();
-  await page.getByRole("dialog").getByText("Anderer Tag …").click();
+  await page.getByRole("dialog").getByText("Woanders hin …").click();
+  check((await page.getByRole("dialog").getByRole("checkbox", { name: /In Allgemein behalten/ }).getAttribute("aria-checked")) === "true", "Allgemeine Aufgabe: „In Allgemein behalten“ ist vorgewählt");
   await page.getByRole("dialog").getByRole("button", { name: "20", exact: true }).click();
   await wait(400);
   check(await row("Fahrrad reparieren").isVisible(), "Original bleibt nach dem Kopieren erhalten");
@@ -382,7 +393,7 @@ try {
   await nav("Heute").click();
   await wait(300);
   // Hinweis-Box unten passt zum dunklen Design
-  await main.getByTestId("section-übersprungen").locator('[data-postponed-title="Einkaufen"]').count();
+  await main.getByTestId("section-nicht-gemacht").locator('[data-postponed-title="Einkaufen"]').count();
   await row("Bewerbung schreiben").hover();
   await row("Bewerbung schreiben").getByRole("button", { name: "Aktionen", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Überspringen", exact: true }).click();
@@ -415,8 +426,8 @@ try {
   check((await row("Sport machen").count()) === 1, "Keine doppelten Daily Aufgaben nach Neustart");
 
   console.log("Tageswechsel");
-  await page.evaluate(() => sessionStorage.setItem("fakeToday", "2026-11-19"));
-  await page.evaluate(() => (window.__DAILO_TODAY__ = "2026-11-19"));
+  await backend.today("2026-11-19");
+  await setBrowserClock(page, backend.offsetMs());
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.getByRole("heading", { name: "19. November" }).waitFor({ timeout: 3000 });
   check(true, "Ansicht springt nach Tageswechsel auf den neuen Tag");
@@ -484,7 +495,7 @@ try {
   check(!(await page.getByRole("dialog").getByText("Auf morgen").count()), "Daily: Überspringen ja, Verschieben nein");
   await page.getByRole("dialog").getByRole("button", { name: "Überspringen", exact: true }).click();
   await wait(400);
-  check(await main.getByTestId("section-übersprungen").locator('[data-task-title="Sport machen"]').isVisible(), "Bereich „Übersprungen“ unter der Liste");
+  check(await main.getByTestId("section-nicht-gemacht").locator('[data-task-title="Sport machen"]').isVisible(), "Bereich „Nicht gemacht“ unter der Liste");
   check((await todayCount()) === countBefore - 1, `Zähler bei „Heute“ zählt Übersprungenes nicht mit (${countBefore} → ${await todayCount()})`);
   check((await main.getByRole("checkbox", { name: /„Sport machen“ übersprungen/ }).getAttribute("data-skipped")) === "true", "Eigenes Symbol für übersprungen");
   check(await main.getByTestId("progress").getByText(/1 übersprungen/).isVisible(), "Tagesfortschritt nennt Übersprungenes");
@@ -500,7 +511,7 @@ try {
   await main.getByRole("checkbox", { name: /„Sport machen“ übersprungen/ }).click();
   await wait(800);
   check(await main.getByTestId("section-erledigt").locator('[data-task-title="Sport machen"]').isVisible(), "Abhaken einer übersprungenen Aufgabe → erledigt");
-  check(!(await main.getByTestId("section-übersprungen").count()), "… und nicht mehr übersprungen");
+  check(!(await main.getByTestId("section-nicht-gemacht").count()), "… und nicht mehr übersprungen");
   await nav("Wochenübersicht").click();
   await wait(250);
   await main.getByRole("button", { name: "Vorherige 7 Tage" }).click();
@@ -509,7 +520,7 @@ try {
   await wait(300);
   check((await row("Supplemente nehmen").count()) === 1, "Erledigte Daily Aufgabe von gestern bleibt");
   check(!(await row("Lesen").count()), "Unerledigte Daily Aufgabe von gestern wurde entfernt");
-  const skippedRow = main.getByTestId("section-übersprungen").locator(`[data-task-title="${skipTitle}"]`);
+  const skippedRow = main.getByTestId("section-nicht-gemacht").locator(`[data-task-title="${skipTitle}"]`);
   check(await skippedRow.getByText("Keine Zeit").isVisible(), "Übersprungene Aufgabe bleibt an ihrem Tag – mit Grund");
   await skippedRow.getByRole("button", { name: "Aktionen" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Wieder öffnen" }).click();
@@ -566,6 +577,7 @@ try {
   await wait(400);
   check((await total.textContent()) === "45 min", "Gearbeitete Zeit per Doppelklick korrigiert");
   // Titel ändern und sofort per ⌘3 die Ansicht wechseln: Änderung bleibt
+  await row("Lesen").locator("[data-title-text]").dblclick();
   await row("Lesen").getByLabel("Titel").fill("Lesen (Buch)");
   await page.keyboard.press("Meta+3");
   await wait(300);
@@ -582,6 +594,7 @@ try {
   await row("Lesen (Buch)").locator("[aria-expanded]").first().click();
   await wait(300);
   check((await row("Lesen (Buch)").getByLabel("Notizen").inputValue()) === "Kapitel 3", "Notiz bleibt beim sofortigen Ansichtswechsel erhalten");
+  await row("Lesen (Buch)").locator("[data-title-text]").dblclick();
   await row("Lesen (Buch)").getByLabel("Titel").fill("Lesen");
   await row("Lesen (Buch)").getByLabel("Titel").press("Enter");
   await wait(300);
@@ -594,7 +607,7 @@ try {
   check(!(await page.getByTestId("work-indicator").count()), "… und der Hinweis in der Seitenleiste verschwindet");
   // vergessen anzuhalten → Nachfrage beim nächsten Öffnen
   await play("Lesen");
-  await page.evaluate(() => window.__dailoBackdateWork(5 * 3600));
+  await backend.backdateWork(5 * 3600);
   await page.reload();
   await page.getByRole("heading", { name: "19. November" }).waitFor();
   await wait(700);
@@ -718,12 +731,141 @@ try {
     await page.getByRole("dialog").getByRole("button", { name: "Keine Kategorie" }).click();
   }
 
+  console.log("Klicken, Umbenennen, Rechtsklick, Auch morgen, Woanders hin");
+  {
+    await nav("Heute").click();
+    await wait(300);
+    await addTask("Neue Aufgabe für heute", "Klick-Test");
+    const expandedOf = async (title) => (await row(title).locator("[aria-expanded]").first().getAttribute("aria-expanded")) === "true";
+    await row("Klick-Test").locator("[data-title-text]").click();
+    await wait(350);
+    check((await expandedOf("Klick-Test")) && !(await row("Klick-Test").getByLabel("Titel").count()), "Klick auf den Namen klappt auf – ohne zu bearbeiten");
+    await row("Klick-Test").locator("[data-title-text]").click();
+    await wait(600);
+    check(!(await expandedOf("Klick-Test")), "Erneuter Klick auf den Namen klappt wieder zu");
+    await row("Klick-Test").locator("[data-title-text]").dblclick();
+    await wait(350);
+    check(await row("Klick-Test").getByLabel("Titel").isVisible(), "Doppelklick auf den Namen: umbenennen");
+    await row("Klick-Test").getByLabel("Titel").fill("Klick-Test 2");
+    await row("Klick-Test").getByLabel("Titel").press("Enter");
+    await wait(300);
+    check((await row("Klick-Test 2").count()) === 1 && (await expandedOf("Klick-Test 2")), "Umbenannt, Aufgabe bleibt offen");
+    await row("Klick-Test 2").locator("[data-title-text]").dblclick();
+    await wait(500);
+    check((await expandedOf("Klick-Test 2")) && (await row("Klick-Test 2").getByLabel("Titel").isVisible()), "Doppelklick bei offener Aufgabe: bleibt offen und bearbeitet");
+    await row("Klick-Test 2").getByLabel("Titel").fill("Falsch");
+    await row("Klick-Test 2").getByLabel("Titel").press("Escape");
+    await wait(300);
+    check((await row("Klick-Test 2").count()) === 1, "Esc bricht das Umbenennen ab");
+    // Unteraufgaben: Doppelklick bearbeitet
+    await main.getByPlaceholder("Unteraufgabe hinzufügen").fill("Teil 1");
+    await main.getByPlaceholder("Unteraufgabe hinzufügen").press("Enter");
+    await wait(200);
+    const sub = row("Klick-Test 2").locator('[data-subtask-title="Teil 1"]');
+    await sub.click();
+    await wait(150);
+    check(!(await row("Klick-Test 2").locator('input[value="Teil 1"]').count()), "Einfacher Klick auf eine Unteraufgabe bearbeitet nicht");
+    await sub.dblclick();
+    await wait(150);
+    await page.keyboard.press("Meta+a");
+    await page.keyboard.type("Teil 1a");
+    await page.keyboard.press("Enter");
+    await wait(300);
+    check((await row("Klick-Test 2").locator('[data-subtask-title="Teil 1a"]').count()) === 1, "Unteraufgabe per Doppelklick umbenannt");
+    await row("Klick-Test 2").getByRole("button", { name: "Zuklappen" }).click();
+    await wait(250);
+    // Rechtsklick öffnet das Menü – ohne Starten/Pausieren, mit „Auch morgen“
+    await row("Klick-Test 2").locator("[data-title-text]").click({ button: "right" });
+    await wait(200);
+    const menu = page.getByRole("dialog");
+    check(await menu.getByRole("button", { name: "Auch morgen" }).isVisible(), "Rechtsklick öffnet das Menü");
+    check(!(await menu.getByRole("button", { name: /^(Starten|Pausieren|Weiter)$/ }).count()), "Starten/Pausieren nicht mehr im Menü");
+    await shot("18e-menue-light");
+    await menu.getByRole("button", { name: "Auch morgen" }).click();
+    await wait(400);
+    check((await row("Klick-Test 2").count()) === 1, "Auch morgen: bleibt heute");
+    check(await row("Klick-Test 2").getByText(/eingeplant: Morgen/).isVisible(), "… und ist morgen eingeplant");
+    check(await page.locator("[aria-live]").getByText("„Klick-Test 2“ auch für morgen eingeplant").isVisible(), "Meldung „auch für morgen eingeplant“");
+    // Woanders hin → Allgemein, mit „Auch hier behalten“ = Kopie
+    await row("Klick-Test 2").locator("[data-title-text]").click({ button: "right" });
+    await menu.getByRole("button", { name: "Woanders hin …" }).click();
+    const keep = menu.getByRole("checkbox", { name: /Auch hier behalten/ });
+    check((await keep.getAttribute("aria-checked")) === "false", "Tagesaufgabe: „Auch hier behalten“ ist aus (verschieben)");
+    await keep.click();
+    await menu.getByRole("button", { name: /^Allgemein/ }).click();
+    await wait(400);
+    check((await row("Klick-Test 2").count()) === 1, "Mit „Auch hier behalten“: bleibt heute …");
+    // ohne Häkchen = verschieben
+    await row("Klick-Test 2").locator("[data-title-text]").click({ button: "right" });
+    await menu.getByRole("button", { name: "Woanders hin …" }).click();
+    await menu.getByRole("button", { name: /^Allgemein/ }).click();
+    await wait(400);
+    check(!(await row("Klick-Test 2").count()), "Ohne Häkchen: nach Allgemein verschoben");
+    await nav("Allgemein").click();
+    await wait(300);
+    check((await row("Klick-Test 2").count()) === 2, "In Allgemein: Kopie und verschobene Aufgabe");
+    for (let i = 0; i < 2; i++) {
+      await row("Klick-Test 2").first().locator("[data-title-text]").click({ button: "right" });
+      await menu.getByRole("button", { name: "Löschen" }).click();
+      await wait(300);
+    }
+    // Daily-Etikett führt zur Vorlage
+    await nav("Heute").click();
+    await wait(300);
+    const badge = main.locator('button[title="Daily Vorlage bearbeiten"]').first();
+    const dailyTitle = await badge.locator("xpath=ancestor::*[@data-task-title][1]").getAttribute("data-task-title");
+    await badge.click();
+    await wait(500);
+    check(
+      (await main.locator(`[data-template-title="${dailyTitle.replace(" (Buch)", "")}"] [aria-expanded="true"]`).count()) === 1,
+      `Klick auf „Daily“ öffnet die Vorlage „${dailyTitle}“`,
+    );
+    // Ziehen in der Wochenübersicht: ⌥ kopiert, „Allgemein“ als Ablagefeld
+    await nav("Wochenübersicht").click();
+    await wait(300);
+    await addTask("Neue Aufgabe für heute", "Zieh-Test");
+    const drag = async (target, alt) => {
+      const sb = await row("Zieh-Test").boundingBox();
+      const tb = await target.boundingBox();
+      await page.mouse.move(sb.x + 80, sb.y + sb.height / 2);
+      await page.mouse.down();
+      if (alt) await page.keyboard.down("Alt");
+      await page.mouse.move(sb.x + 90, sb.y + sb.height / 2 - 15, { steps: 4 });
+      await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2, { steps: 12 });
+      await wait(150);
+      const badgeShown = (await page.getByTestId("drag-copy-badge").count()) === 1;
+      await page.mouse.up();
+      if (alt) await page.keyboard.up("Alt");
+      await wait(400);
+      return badgeShown;
+    };
+    const sat = main.getByRole("button", { name: /^Sa 21\./ });
+    check(await drag(sat, true), "⌥ beim Ziehen zeigt „+ Kopie“");
+    check((await row("Zieh-Test").count()) === 1, "⌥-Ziehen auf einen Tag kopiert (Original bleibt)");
+    check(!(await drag(main.getByTestId("general-target"), false)), "Ohne ⌥ kein „+ Kopie“");
+    check(!(await row("Zieh-Test").count()), "Auf „Allgemein“ gezogen: verschoben");
+    await main.getByTestId("general-target").click();
+    await wait(300);
+    check((await row("Zieh-Test").count()) === 1, "Klick auf „Allgemein“ öffnet Allgemein – dort liegt die Aufgabe");
+    await row("Zieh-Test").locator("[data-title-text]").click({ button: "right" });
+    await menu.getByRole("button", { name: "Löschen" }).click();
+    await nav("Wochenübersicht").click();
+    await wait(200);
+    await sat.click();
+    await wait(300);
+    check((await row("Zieh-Test").count()) === 1, "Kopie steht am Samstag");
+    await row("Zieh-Test").locator("[data-title-text]").click({ button: "right" });
+    await menu.getByRole("button", { name: "Löschen" }).click();
+    await wait(300);
+  }
+
   console.log("Daily über Mitternacht in Arbeit");
   {
     await nav("Heute").click();
     await wait(300);
     await play("Lesen");
-    await page.evaluate(() => sessionStorage.setItem("fakeToday", "2026-11-20"));
+    await backend.today("2026-11-20");
+    await setBrowserClock(page, backend.offsetMs());
     await page.reload();
     await page.getByRole("heading", { name: "20. November" }).waitFor();
     await wait(700);
@@ -807,13 +949,10 @@ try {
 
   console.log("Statistik (mit 4 Monaten Demo-Verlauf)");
   await page.setViewportSize({ width: 1180, height: 820 });
-  await page.evaluate(() => {
-    sessionStorage.setItem("fakeToday", "2026-11-18");
-    localStorage.clear();
-    window.__dailoReset();
-    window.__DAILO_TODAY__ = "2026-11-18";
-    window.__dailoSeedDemo(125);
-  });
+  await page.evaluate(() => localStorage.clear());
+  await backend.reset("2026-11-18");
+  await setBrowserClock(page, backend.offsetMs());
+  await backend.exec(demoSql("2026-11-18", 125));
   await page.reload();
   await page.getByRole("heading", { name: "18. November" }).waitFor();
   await nav("Statistik").click();
@@ -943,6 +1082,8 @@ try {
 } finally {
   await browser.close();
   server.kill();
+  backend.stop();
+  rmSync(dataDir, { recursive: true, force: true });
 }
 
 console.log(`\n${passed} bestanden, ${failures} fehlgeschlagen`);

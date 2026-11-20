@@ -1,0 +1,4 @@
+# Erzeugte TypeScript-Typen (ts-rs): `npm run test:rust` schreibt sie nach src/lib/generated.
+[env]
+TS_RS_EXPORT_DIR = { value = "src/lib/generated", relative = true }
+TS_RS_LARGE_INT = "number"

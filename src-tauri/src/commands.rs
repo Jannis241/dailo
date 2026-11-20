@@ -65,16 +65,19 @@ impl AppState {
     }
 }
 
+/// Startdaten für die Oberfläche (heutiges Datum, Einstellungen, Version).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct InitInfo {
     today: String,
+    #[cfg_attr(test, ts(type = "Record<string, string>"))]
     settings: HashMap<String, String>,
     version: String,
 }
 
 #[tauri::command]
-pub fn app_init(state: State<AppState>, app: tauri::AppHandle) -> AppResult<InitInfo> {
+pub fn app_init<R: tauri::Runtime>(state: State<AppState>, app: tauri::AppHandle<R>) -> AppResult<InitInfo> {
     if let Some(err) = &state.init_error {
         return Err(AppError::msg(err.clone()));
     }
@@ -293,8 +296,8 @@ pub fn set_day_mood(state: State<AppState>, date: String, mood: Option<i64>) -> 
 }
 
 #[tauri::command]
-pub fn copy_task_to_day(state: State<AppState>, id: i64, date: String) -> AppResult<Task> {
-    state.with(|c| repo::copy_task_to_day(c, id, &date))
+pub fn copy_task(state: State<AppState>, id: i64, date: Option<String>) -> AppResult<Task> {
+    state.with(|c| repo::copy_task(c, id, date.as_deref()))
 }
 
 #[tauri::command]
@@ -562,6 +565,9 @@ pub fn reveal_in_finder(state: State<AppState>, backups: bool) -> AppResult<()> 
     let p = state.paths()?;
     let dir = if backups { &p.backup_dir } else { &p.data_dir };
     std::fs::create_dir_all(dir)?;
-    std::process::Command::new("open").arg(dir).spawn()?;
+    // im Test-Server nie echte Finder-Fenster öffnen
+    if !cfg!(feature = "test-server") {
+        std::process::Command::new("open").arg(dir).spawn()?;
+    }
     Ok(())
 }

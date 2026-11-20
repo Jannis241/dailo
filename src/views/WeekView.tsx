@@ -4,7 +4,7 @@ import { DayStrip } from "../components/DayStrip";
 import { DragBoard } from "../components/DragBoard";
 import { Page, ViewHeader } from "../components/Layout";
 import { ProgressRing } from "../components/ProgressRing";
-import { moveTask } from "../lib/actions";
+import { copyTask, moveTask } from "../lib/actions";
 import { api } from "../lib/api";
 import { addDays, diffDays, formatLong, formatRelative, windowStartFor } from "../lib/dates";
 import { useLive, useStore } from "../lib/store";
@@ -14,6 +14,7 @@ export function WeekView() {
   const today = useStore((s) => s.today);
   const selected = useStore((s) => s.selectedDate);
   const select = useStore((s) => s.selectDate);
+  const setView = useStore((s) => s.setView);
   const [start, setStart] = useState(() => windowStartFor(selected, today));
   const prev = useRef(selected);
   const direction = selected >= prev.current ? 1 : -1;
@@ -41,7 +42,8 @@ export function WeekView() {
   const isNamed = ["Heute", "Morgen", "Gestern"].includes(rel);
 
   return (
-    <DragBoard onDropOnDay={(task, date) => moveTask(task, date)}>
+    // Tag oder „Allgemein“: verschieben, mit ⌥ kopieren (Daily Aufgaben bleiben an ihrem Tag)
+    <DragBoard onDrop={(task, date, copy) => (copy && task.kind !== "daily" ? copyTask(task, date) : moveTask(task, date))}>
       <Page>
         <ViewHeader eyebrow="Wochenübersicht" title="Deine nächsten Tage" />
         <div className="mb-7">
@@ -53,7 +55,8 @@ export function WeekView() {
             onSelect={select}
             onShift={shift}
             onJump={select}
-            dropHint="Auf einen Tag ziehen, um die Aufgabe dorthin zu verschieben"
+            dropHint="Auf einen Tag oder auf Allgemein ziehen, um die Aufgabe dorthin zu verschieben – mit Wahltaste als Kopie"
+            onOpenGeneral={() => setView("general")}
           />
         </div>
 

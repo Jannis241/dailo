@@ -4,6 +4,8 @@ mod db;
 mod error;
 mod models;
 mod repo;
+#[cfg(feature = "test-server")]
+pub mod testing;
 
 use backup::Paths;
 use commands::AppState;
@@ -33,30 +35,11 @@ fn open_database(paths: &Paths) -> error::AppResult<rusqlite::Connection> {
     Ok(conn)
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            let (conn, paths, init_error) = match app.path().app_data_dir() {
-                Ok(dir) => {
-                    let paths = Paths::new(dir);
-                    match open_database(&paths) {
-                        Ok(conn) => (Some(conn), Some(paths), None),
-                        Err(e) => (None, Some(paths), Some(e.to_string())),
-                    }
-                }
-                Err(e) => (None, None, Some(format!("Datenordner nicht gefunden: {e}"))),
-            };
-            app.manage(AppState {
-                db: Mutex::new(conn),
-                paths,
-                init_error,
-                prepared_day: Mutex::new(None),
-            });
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
+/// Alle Befehle der Oberfläche. Die App und der Test-Server (siehe
+/// `examples/test_server.rs`) verwenden genau diese Liste – so testen die
+/// UI-Tests dieselben Befehle, die auch die App ausführt.
+pub fn invoke_handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
             commands::app_init,
             commands::ensure_today,
             commands::list_day,
@@ -92,7 +75,7 @@ pub fn run() {
             commands::get_day_note,
             commands::set_day_note_text,
             commands::set_day_mood,
-            commands::copy_task_to_day,
+            commands::copy_task,
             commands::reorder_tasks,
             commands::freeze_sort,
             commands::add_subtask,
@@ -134,7 +117,33 @@ pub fn run() {
             commands::export_backup,
             commands::restore_backup,
             commands::reveal_in_finder,
-        ])
+    ]
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let (conn, paths, init_error) = match app.path().app_data_dir() {
+                Ok(dir) => {
+                    let paths = Paths::new(dir);
+                    match open_database(&paths) {
+                        Ok(conn) => (Some(conn), Some(paths), None),
+                        Err(e) => (None, Some(paths), Some(e.to_string())),
+                    }
+                }
+                Err(e) => (None, None, Some(format!("Datenordner nicht gefunden: {e}"))),
+            };
+            app.manage(AppState {
+                db: Mutex::new(conn),
+                paths,
+                init_error,
+                prepared_day: Mutex::new(None),
+            });
+            Ok(())
+        })
+        .invoke_handler(invoke_handler())
         .build(tauri::generate_context!())
         .expect("Dailo konnte nicht gestartet werden")
         .run(|app, event| {

@@ -20,3 +20,6 @@ src-tauri/gen/
 *.sqlite-wal
 *.sqlite-shm
 !src-tauri/fixtures/*.sql
+
+# Daten der Browser-Vorschau (npm run dev:web)
+.dailo-dev/

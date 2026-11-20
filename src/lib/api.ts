@@ -5,7 +5,14 @@ import type {
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-let mockCall: ((cmd: string, args: Record<string, unknown>) => Promise<unknown>) | null = null;
+/**
+ * Im Browser (UI-Tests, Screenshots, `npm run dev:web`) läuft dasselbe
+ * Rust-Backend als Test-Server (src-tauri/examples/test_server.rs) und wird
+ * per HTTP angesprochen – gleiche Befehle, gleiche Antworten wie in der App.
+ */
+const testBackend = (): string | undefined =>
+  (typeof window !== "undefined" ? (window as { __DAILO_BACKEND__?: string }).__DAILO_BACKEND__ : undefined) ??
+  import.meta.env.VITE_DAILO_BACKEND;
 
 /** Lesende Befehle: gleichzeitige gleiche Anfragen (z. B. zwei Ansichten nach einer Änderung) teilen sich eine Antwort. */
 const READS = /^(list_|get_|day_summaries$|active_work$|open_counts$|task_presets$|done_minutes$|work_for_day$)/;
@@ -27,9 +34,15 @@ function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
 
 async function send<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
   if (isTauri) return invoke<T>(cmd, args);
-  // Browser-Vorschau (Entwicklung/UI-Tests): In-Memory-Backend
-  if (!mockCall) mockCall = (await import("./mock")).mockInvoke;
-  return mockCall(cmd, args) as Promise<T>;
+  const backend = testBackend();
+  if (!backend) throw "Kein Backend: Dailo läuft hier im Browser. Starte die App oder die Browser-Vorschau mit „npm run dev:web“.";
+  // Text statt JSON-Kopfzeile: einfache Anfrage ohne Vorab-Prüfung (CORS)
+  const res = await fetch(`${backend}/invoke/${cmd}`, { method: "POST", body: JSON.stringify(args) });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  // Fehler kommen wie bei `invoke` als Text (siehe errorMessage)
+  if (!res.ok) throw data;
+  return data as T;
 }
 
 export const api = {
@@ -82,7 +95,8 @@ export const api = {
   setDayNoteText: (date: string, text: string) => call<void>("set_day_note_text", { date, text }),
   setDayMood: (date: string, mood: number | null) => call<void>("set_day_mood", { date, mood }),
   /** Erzeugt eine unabhängige Kopie auf dem Tag. */
-  copyTaskToDay: (id: number, date: string) => call<Task>("copy_task_to_day", { id, date }),
+  /** Kopie auf einen Tag oder (`null`) nach Allgemein – das Original bleibt */
+  copyTask: (id: number, date: string | null) => call<Task>("copy_task", { id, date }),
   reorderTasks: (ids: number[]) => call<void>("reorder_tasks", { ids }),
   freezeSort: (mode: SortMode) => call<void>("freeze_sort", { mode }),
 

@@ -25,5 +25,16 @@ jobs:
         run: npm test
       - name: Oberfläche bauen (wird vom Rust-Teil eingebunden)
         run: npm run build
-      - name: Backend-Tests
+      - name: Backend-Tests (erzeugt dabei die TypeScript-Typen)
         run: npm run test:rust
+      - name: Erzeugte Typen sind aktuell
+        run: |
+          if [ -n "$(git status --porcelain src/lib/generated)" ]; then
+            git status --porcelain src/lib/generated
+            echo "::error::src/lib/generated ist veraltet – lokal 'npm run test:rust' ausführen und die Dateien einchecken."
+            exit 1
+          fi
+      - name: Browser für UI-Tests
+        run: npx playwright install webkit
+      - name: UI-Tests (echtes Backend als Test-Server)
+        run: npm run test:e2e

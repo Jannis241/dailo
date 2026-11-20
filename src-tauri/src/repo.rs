@@ -4,7 +4,7 @@
 //! * **Erstellen** (`create_task`) legt eine völlig neue Aufgabe an.
 //! * **Verschieben** (`move_task`) ändert nur das Datum derselben Aufgabe –
 //!   Titel, Notizen, Kategorie, Unteraufgaben und Erledigt-Status bleiben erhalten.
-//! * **Kopieren** (`copy_task_to_day`) erzeugt eine neue, unabhängige Aufgabe;
+//! * **Kopieren** (`copy_task`) erzeugt eine neue, unabhängige Aufgabe (auf einem Tag oder in „Allgemein“);
 //!   das Original bleibt unverändert bestehen.
 //!
 //! * **Überspringen** (`skip_tasks`) markiert eine Aufgabe als bewusst nicht
@@ -29,13 +29,39 @@ pub const CATEGORY_COLORS: &[&str] = &[
     "red", "orange", "amber", "green", "teal", "sky", "blue", "indigo", "violet", "pink", "slate",
 ];
 
+/// Die eine Uhr des Backends – alle Zeitstempel und „heute“ kommen von hier.
+/// Im Test-Server lässt sie sich um ganze Tage verschieben (festes „heute“ für
+/// UI-Tests, siehe `set_today_override`); in der App ist sie immer die echte Uhr.
+pub fn utc_now() -> chrono::DateTime<chrono::Utc> {
+    #[cfg(feature = "test-server")]
+    return chrono::Utc::now() + chrono::Duration::days(DAY_OFFSET.load(std::sync::atomic::Ordering::Relaxed));
+    #[cfg(not(feature = "test-server"))]
+    chrono::Utc::now()
+}
+
 pub fn now() -> String {
-    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+    utc_now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
+#[cfg(feature = "test-server")]
+static DAY_OFFSET: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// Nur im Test-Server: „heute“ auf ein festes Datum stellen (`None` = echtes
+/// Datum). Die Uhr läuft normal weiter, nur um ganze Tage verschoben – so
+/// passen Datum, Zeitstempel und laufende Zeiten zusammen.
+#[cfg(feature = "test-server")]
+pub fn set_today_override(date: Option<String>) {
+    let real = chrono::Local::now().date_naive();
+    let days = date
+        .and_then(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok())
+        .map(|d| (d - real).num_days())
+        .unwrap_or(0);
+    DAY_OFFSET.store(days, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Das aktuelle *lokale* Datum (Zeitzone des Systems) als `YYYY-MM-DD`.
 pub fn local_today() -> String {
-    chrono::Local::now().date_naive().format("%Y-%m-%d").to_string()
+    utc_now().with_timezone(&chrono::Local).date_naive().format("%Y-%m-%d").to_string()
 }
 
 fn check_date(date: &str) -> AppResult<()> {
@@ -714,7 +740,7 @@ pub fn end_work_at(conn: &Connection, id: i64, ended_at: &str) -> AppResult<Task
     if end <= start {
         return Err(AppError::msg("Das Ende muss nach dem Start liegen."));
     }
-    if end > chrono::Utc::now() + chrono::Duration::minutes(1) {
+    if end > utc_now() + chrono::Duration::minutes(1) {
         return Err(AppError::msg("Das Ende kann nicht in der Zukunft liegen."));
     }
     conn.execute(
@@ -735,7 +761,7 @@ pub fn set_worked_time(conn: &Connection, id: i64, total_sec: i64, today: &str) 
     }
     let task = get_task(conn, id)?;
     let running = match task.running_since.as_deref() {
-        Some(s) => (chrono::Utc::now() - parse_utc(s)?).num_seconds().max(0),
+        Some(s) => (utc_now() - parse_utc(s)?).num_seconds().max(0),
         None => 0,
     };
     let delta = total_sec - (task.worked_sec + running);
@@ -956,14 +982,21 @@ pub fn set_day_mood(conn: &Connection, date: &str, mood: Option<i64>, today: &st
     upsert_day_note(conn, date, None, Some(mood))
 }
 
-/// **Kopiert** eine Aufgabe (z. B. eine allgemeine Aufgabe) auf einen Tag.
-/// Die Kopie ist eine neue, unabhängige Aufgabe mit eigenen Unteraufgaben
-/// (alle unerledigt). Das Original bleibt unverändert.
-pub fn copy_task_to_day(conn: &mut Connection, id: i64, date: &str) -> AppResult<Task> {
-    check_date(date)?;
+/// **Kopiert** eine Aufgabe auf einen Tag oder (`None`) in die allgemeinen
+/// Aufgaben – z. B. eine allgemeine Aufgabe einplanen oder „Auch morgen“.
+/// Die Kopie ist eine neue, unabhängige, offene Aufgabe mit eigenen
+/// Unteraufgaben (alle unerledigt), ohne gemessene Zeit. Das Original bleibt
+/// unverändert. Daily Aufgaben werden als normale Aufgabe kopiert.
+pub fn copy_task(conn: &mut Connection, id: i64, date: Option<&str>) -> AppResult<Task> {
+    if let Some(d) = date {
+        check_date(d)?;
+    }
     let tx = conn.transaction()?;
     let src = get_task(&tx, id)?;
-    let pos = insert_position(&tx, Some(date))?;
+    if src.date.is_none() && date.is_none() {
+        return Err(AppError::msg("Die Aufgabe steht schon in den allgemeinen Aufgaben."));
+    }
+    let pos = insert_position(&tx, date)?;
     let now = now();
     tx.execute(
         "INSERT INTO tasks (title, notes, category_id, date, position, kind, source_task_id,
@@ -1944,20 +1977,22 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
 }
 
 /// Arbeitssitzungen in lokaler Zeit. `filter` ist ein SQL-Ausdruck über `w`
-/// (nur feste Strings, Werte über Parameter).
+/// (nur feste Strings, Werte über Parameter ab `?2` – `?1` ist „jetzt“ für laufende Sitzungen).
 fn load_work(conn: &Connection, filter: &str, p: &[&dyn ToSql]) -> AppResult<Vec<FactWork>> {
+    let now = now();
+    let params: Vec<&dyn ToSql> = std::iter::once(&now as &dyn ToSql).chain(p.iter().copied()).collect();
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT w.task_id,
                 strftime('%Y-%m-%dT%H:%M:%S', w.started_at, 'localtime'),
                 strftime('%Y-%m-%dT%H:%M:%S', w.ended_at, 'localtime'),
                 CASE WHEN w.manual_sec IS NOT NULL THEN w.manual_sec
-                     ELSE CAST(ROUND((julianday(COALESCE(w.ended_at, 'now')) - julianday(w.started_at)) * 86400) AS INTEGER) END,
+                     ELSE CAST(ROUND((julianday(COALESCE(w.ended_at, ?1)) - julianday(w.started_at)) * 86400) AS INTEGER) END,
                 w.manual_sec IS NOT NULL,
                 CASE WHEN w.manual_sec IS NOT NULL THEN COALESCE(w.day, date(w.started_at, 'localtime')) END
          FROM work_sessions w JOIN tasks t ON t.id = w.task_id
          WHERE t.deleted_at IS NULL AND ({filter}) ORDER BY w.started_at, w.id"
     ))?;
-    let rows = stmt.query_map(p, |r| {
+    let rows = stmt.query_map(params.as_slice(), |r| {
         Ok(FactWork {
             task_id: r.get(0)?,
             start: r.get(1)?,
@@ -1979,9 +2014,9 @@ pub fn work_for_day(conn: &Connection, date: &str) -> AppResult<Vec<FactWork>> {
     load_work(
         conn,
         "w.task_id IN (SELECT x.task_id FROM work_sessions x WHERE
-            (x.manual_sec IS NULL AND date(x.started_at, 'localtime') <= ?1
-               AND date(COALESCE(x.ended_at, 'now'), 'localtime') >= ?1)
-            OR (x.manual_sec IS NOT NULL AND COALESCE(x.day, date(x.started_at, 'localtime')) = ?1))",
+            (x.manual_sec IS NULL AND date(x.started_at, 'localtime') <= ?2
+               AND date(COALESCE(x.ended_at, ?1), 'localtime') >= ?2)
+            OR (x.manual_sec IS NOT NULL AND COALESCE(x.day, date(x.started_at, 'localtime')) = ?2))",
         &[&date],
     )
 }
@@ -2201,7 +2236,7 @@ mod tests {
         let s = add_subtask(&c, g.id, "Flickzeug").unwrap();
         set_subtask_done(&c, s.id, true).unwrap();
 
-        let copy = copy_task_to_day(&mut c, g.id, THU).unwrap();
+        let copy = copy_task(&mut c, g.id, Some(THU)).unwrap();
         assert_ne!(copy.id, g.id);
         assert_eq!(copy.date.as_deref(), Some(THU));
         assert_eq!(copy.notes, "Kette ölen");
@@ -2313,7 +2348,7 @@ mod tests {
         let m = create_task(&c, "Verschoben", Some(WED), None).unwrap();
         move_task(&c, m.id, Some(THU), WED).unwrap();
         let g = create_task(&c, "Allgemein", None, None).unwrap();
-        copy_task_to_day(&mut c, g.id, THU).unwrap();
+        copy_task(&mut c, g.id, Some(THU)).unwrap();
         assert_eq!(
             titles(&list_day(&c, THU).unwrap()),
             ["Geplant", "Neu", "Verschoben", "Allgemein", "Lesen", "Sport"]
@@ -3043,7 +3078,7 @@ mod tests {
         assert!(set_task_difficulty(&c, g.id, Some(11)).is_err());
         assert!(set_task_difficulty(&c, g.id, Some(0)).is_err());
         assert!(set_task_duration(&c, g.id, Some(0)).is_err());
-        let copy = copy_task_to_day(&mut c, g.id, WED).unwrap();
+        let copy = copy_task(&mut c, g.id, Some(WED)).unwrap();
         assert_eq!((copy.difficulty, copy.duration_min), (Some(7), Some(45)));
         let moved = move_task(&c, copy.id, Some(THU), WED).unwrap();
         assert_eq!((moved.difficulty, moved.duration_min), (Some(7), Some(45)));
@@ -3535,6 +3570,33 @@ mod tests {
         tue.sort();
         assert_eq!(ids(TUE), tue);
         assert!(work_for_day(&c, "2026-13-01").is_err());
+    }
+
+    #[test]
+    fn copy_to_another_day_or_to_general_keeps_the_original() {
+        let mut c = conn();
+        let sport = list_categories(&c).unwrap()[2].id;
+        let t = create_task_with(&c, "Bewerbung", Some(WED), Some(sport), Some(4), Some(60)).unwrap();
+        add_subtask(&c, t.id, "Anschreiben").unwrap();
+        set_subtask_done(&c, get_task(&c, t.id).unwrap().subtasks[0].id, true).unwrap();
+        set_worked_time(&c, t.id, 30 * 60, WED).unwrap();
+        start_work(&mut c, t.id, WED).unwrap();
+        // „Auch morgen“: Kopie offen, ohne Zeit, Unteraufgaben unerledigt; das Original bleibt in Arbeit
+        let copy = copy_task(&mut c, t.id, Some(THU)).unwrap();
+        assert_eq!((copy.date.as_deref(), copy.done, copy.in_progress, copy.worked_sec), (Some(THU), false, false, 0));
+        assert_eq!((copy.category_id, copy.difficulty, copy.duration_min), (Some(sport), Some(4), Some(60)));
+        assert!(!copy.subtasks[0].done);
+        let orig = get_task(&c, t.id).unwrap();
+        assert!(orig.in_progress && orig.date.as_deref() == Some(WED));
+        assert_eq!(orig.planned_dates, vec![THU.to_string()], "Original zeigt „eingeplant: morgen“");
+        // keine Verschiebung – heute zählt die Aufgabe weiter normal
+        assert!(list_postponed(&c, WED).unwrap().is_empty());
+        // nach Allgemein kopieren
+        let g = copy_task(&mut c, t.id, None).unwrap();
+        assert!(g.date.is_none());
+        assert_eq!(list_general(&c).unwrap().len(), 1);
+        assert!(copy_task(&mut c, g.id, None).is_err(), "allgemein → allgemein ist kein Kopieren");
+        assert!(copy_task(&mut c, t.id, Some("2026-13-01")).is_err());
     }
 
     #[test]

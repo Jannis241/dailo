@@ -1,12 +1,13 @@
 {
   "name": "dailo",
   "private": true,
-  "version": "1.3.4",
+  "version": "1.4.0",
   "description": "Dailo – ruhige, persönliche Aufgabenplanung für macOS (offline, ohne Konto).",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:web": "node scripts/dev-web.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "tauri": "tauri",

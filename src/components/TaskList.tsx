@@ -40,7 +40,7 @@ const isOpen = (t: Task) => !t.done && !t.skipped && !t.inProgress;
 /** Ablagezone über den offenen Aufgaben – für die Aufgabe „In Arbeit“. */
 const OPEN_ZONE = "open-zone";
 
-/** Sortierbare Aufgabenliste mit einklappbaren Bereichen „Erledigt“ und „Übersprungen“. */
+/** Sortierbare Aufgabenliste mit einklappbaren Bereichen „Erledigt“ und „Nicht gemacht“. */
 export function TaskList({ tasks, context, previews = [], postponed = [], doneKey = "day", empty, capacity, day }: Props) {
   // gerade aus „In Arbeit“ gezogen: bis die neuen Daten da sind schon als offen zeigen (kein Zurückspringen)
   const [released, setReleased] = useState<number | null>(null);
@@ -152,13 +152,14 @@ export function TaskList({ tasks, context, previews = [], postponed = [], doneKe
         </div>
       )}
 
-      <Collapsible title="Erledigt" items={done} context={context} storageKey={`dailo-done-${doneKey}`} />
+      <Collapsible title="Erledigt" testId="section-erledigt" items={done} context={context} storageKey={`dailo-done-${doneKey}`} />
       <Collapsible
-        title="Übersprungen"
+        title="Nicht gemacht"
+        testId="section-nicht-gemacht"
         items={skipped}
         context={context}
         storageKey={`dailo-skipped-${doneKey}`}
-        hint="Nicht gemacht – übersprungen oder auf später verschoben. Zählt in der Statistik als nicht geschafft."
+        hint="Übersprungen oder von diesem Tag weg verschoben. Zählt in der Statistik ehrlich als nicht geschafft."
         extra={postponed.map((p) => (
           <PostponedRow key={`p${p.taskId}`} item={p} />
         ))}
@@ -177,8 +178,8 @@ function readOpen(key: string) {
 
 /** Einklappbarer Bereich unter der Liste (Zustand wird pro Bereich gemerkt). */
 function Collapsible({
-  title, items, context, storageKey, hint, extra = [],
-}: { title: string; items: Task[]; context: TaskContext; storageKey: string; hint?: string; extra?: ReactNode[] }) {
+  title, testId, items, context, storageKey, hint, extra = [],
+}: { title: string; testId: string; items: Task[]; context: TaskContext; storageKey: string; hint?: string; extra?: ReactNode[] }) {
   const [show, setShow] = useState(() => readOpen(storageKey));
   if (!items.length && !extra.length) return null;
   const toggle = () =>
@@ -191,7 +192,7 @@ function Collapsible({
       return !s;
     });
   return (
-    <div className="mt-4" data-testid={`section-${title.toLowerCase()}`}>
+    <div className="mt-4" data-testid={testId}>
       <button
         type="button"
         onClick={toggle}

@@ -5,7 +5,7 @@ import { DayStrip } from "../components/DayStrip";
 import { DragBoard } from "../components/DragBoard";
 import { EmptyState, Page, ViewHeader } from "../components/Layout";
 import { TaskList } from "../components/TaskList";
-import { copyToDay } from "../lib/actions";
+import { copyTask } from "../lib/actions";
 import { api } from "../lib/api";
 import { addDays } from "../lib/dates";
 import { attempt, useLive, useStore } from "../lib/store";
@@ -19,7 +19,8 @@ export function GeneralView() {
   const summaryMap = useMemo(() => new Map((summaries ?? []).map((s) => [s.date, s])), [summaries]);
 
   return (
-    <DragBoard onDropOnDay={(task, date) => copyToDay(task, date)}>
+    // allgemeine Aufgaben werden eingeplant: Kopie auf dem Tag, das Original bleibt (auch mit ⌥)
+    <DragBoard onDrop={(task, date) => date && copyTask(task, date)} copyByDefault>
       <Page>
         <ViewHeader
           eyebrow="Allgemeine Aufgaben"

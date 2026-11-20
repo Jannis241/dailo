@@ -43,6 +43,10 @@ interface AppStore {
   /** Kategorie für neue Aufgaben – gilt überall, bis sie geändert oder die App geschlossen wird */
   newTaskCategory: number | null;
   setNewTaskCategory: (id: number | null) => void;
+  /** Daily Vorlage, die in „Daily Aufgaben“ geöffnet werden soll */
+  focusTemplate: number | null;
+  openTemplate: (id: number) => void;
+  clearFocusTemplate: () => void;
   /** Mehrfachauswahl (⌘-/⇧-Klick) */
   selection: Record<number, Selected>;
   selectionAnchor: number | null;
@@ -119,6 +123,9 @@ export const useStore = create<AppStore>((set, get) => ({
   focusNewTask: 0,
   newTaskCategory: null,
   setNewTaskCategory: (newTaskCategory) => set({ newTaskCategory }),
+  focusTemplate: null,
+  openTemplate: (id) => set({ view: "daily", focusTemplate: id, selection: {}, selectionAnchor: null }),
+  clearFocusTemplate: () => set({ focusTemplate: null }),
   selection: {},
   selectionAnchor: null,
   toggleSelect: (task, context, group, range) =>

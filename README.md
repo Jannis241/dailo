@@ -29,10 +29,11 @@ Dailo ist eine bewusst einfache To-do-App: kein Kalender, keine Konten, keine Cl
 ## Funktionen
 
 - **Heute** – alle Aufgaben des Tages mit Fortschritt. Unerledigtes von früheren Tagen holst du mit einem Klick nach heute.
-- **Wochenübersicht** – die nächsten 7 Tage als Leiste. Aufgaben per Drag & Drop auf einen anderen Tag ziehen.
+- **Wochenübersicht** – die nächsten 7 Tage als Leiste. Aufgaben per Drag & Drop auf einen anderen Tag oder nach *Allgemein* ziehen – mit ⌥ als Kopie.
+- **Auch morgen & Woanders hin** – eine Aufgabe verschieben oder kopieren, auf einen Tag oder nach Allgemein: ein Ziel-Auswähler mit dem Häkchen „Auch hier behalten“. Rechtsklick öffnet das Menü einer Aufgabe; umbenannt wird per Doppelklick.
 - **Daily Aufgaben** – Routinen wie „Sport machen“ einmal anlegen, sie erscheinen jeden Tag als eigene Aufgabe. Verpasste werden nicht nachgeholt.
 - **Überspringen** – nicht geschafft und willst es auch nicht mehr machen? Dann überspringst du die Aufgabe bewusst, statt sie zu löschen – auf Wunsch mit Grund (*Keine Zeit*, *Nicht mehr nötig*, …). Sie verschwindet aus der Liste und zählt in der Statistik ehrlich als nicht geschafft – genau wie Aufgaben, die du von einem schon begonnenen Tag auf später schiebst.
-- **In Arbeit** – markiere mit ▶, woran du gerade arbeitest: Die Aufgabe steht oben, die Zeit läuft mit (Pause, Nachtragen, Korrigieren). So siehst du, wie lange Dinge wirklich dauern.
+- **In Arbeit** – markiere mit ▶, woran du gerade arbeitest: Die Aufgabe steht oben, die Zeit läuft mit (Pause; Zeit per Doppelklick nachtragen oder korrigieren). So siehst du, wie lange Dinge wirklich dauern.
 - **Notiz zum Tag** – ein Textfeld pro Tag zum Journaln oder als Erinnerung für einen zukünftigen Tag, dazu optional deine Stimmung mit einem Klick.
 - **Allgemeine Aufgaben** – alles ohne festen Tag. Zum Einplanen auf einen Tag ziehen (wird kopiert, das Original bleibt).
 - **Unteraufgaben, Notizen, Kategorien** mit dezenten Farben.
@@ -93,13 +94,21 @@ npm run tauri build -- --target universal-apple-darwin    # fertige App + DMG
 Ergebnis: `src-tauri/target/universal-apple-darwin/release/bundle/` (`macos/Dailo.app` und `dmg/Dailo_…_universal.dmg`).
 Nur für den eigenen Apple-Silicon-Mac reicht `npm run tauri build` (Ergebnis unter `src-tauri/target/release/bundle/`).
 
+Entwickeln im Browser (Hot Reload, mit dem echten Backend und eigenen Testdaten in `.dailo-dev/`):
+
+```bash
+npm run dev:web                # oder: npm run dev:web -- --demo  (mit Demo-Verlauf)
+```
+
 Tests:
 
 ```bash
-npm run test:rust          # Datenlogik, Daily-Erzeugung, Sicherungen, Migrationen
+npm run test:rust          # Datenlogik, Daily-Erzeugung, Sicherungen, Migrationen – erzeugt auch die TypeScript-Typen
 npm test                   # Datumslogik, Statistik, Erkenntnisse, Sortierung, Schnittstelle
-npm run build && npm run test:e2e   # UI-Test in WebKit mit Screenshots
+npm run build && npm run test:e2e   # UI-Tests in WebKit gegen das echte Backend, mit Screenshots
 ```
+
+Die UI-Tests, die Screenshots und die Browser-Vorschau verwenden das echte Rust-Backend als Test-Server (`src-tauri/examples/test_server.rs`) – es gibt keine nachgebaute Test-Logik. Mehr dazu in der [Anleitung → Für Entwickler](docs/ANLEITUNG.md#5-für-entwickler).
 
 ## Technik
 

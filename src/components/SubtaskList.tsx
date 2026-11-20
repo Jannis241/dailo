@@ -100,6 +100,7 @@ function SubtaskRow({
           {editing ? (
             <input
               autoFocus
+              onFocus={(e) => e.currentTarget.select()}
               value={value}
               onChange={(e) => {
                 setValue(e.target.value);
@@ -118,16 +119,26 @@ function SubtaskRow({
               className="h-7 min-w-0 flex-1 bg-transparent text-[13px] outline-none"
             />
           ) : (
-            <button
-              type="button"
-              onClick={() => setEditing(true)}
-              className={`min-w-0 flex-1 truncate py-1 text-left text-[13px] transition-colors ${
+            // wie überall: Doppelklick (oder Enter) bearbeitet den Text
+            <span
+              role="button"
+              tabIndex={0}
+              data-subtask-title={item.title}
+              onDoubleClick={() => setEditing(true)}
+              onMouseDown={(e) => e.detail > 1 && e.preventDefault()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  setEditing(true);
+                }
+              }}
+              className={`min-w-0 flex-1 cursor-default select-none truncate py-1 text-left text-[13px] transition-colors ${
                 item.done ? "text-ink-3 line-through decoration-ink-3/60" : "text-ink"
               }`}
-              title="Zum Bearbeiten klicken"
+              title="Doppelklick zum Bearbeiten"
             >
               {item.title}
-            </button>
+            </span>
           )}
           <button
             type="button"

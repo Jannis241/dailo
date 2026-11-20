@@ -9,7 +9,13 @@ import { bucketKey, isPerfect, weekStart, type Granularity } from "./stats";
 import type { DayStat, FactTask, InsightData, Stats } from "./types";
 import { MIN_SESSION_SEC, median, workByDay, workByTask } from "./workStats";
 
-const wdIndex = (iso: string) => (fromIso(iso).getDay() + 6) % 7;
+/** Wochentag (0 = Montag) – gemerkt, weil er für dieselben Tage oft gebraucht wird */
+const wdCache = new Map<string, number>();
+const wdIndex = (iso: string) => {
+  let wd = wdCache.get(iso);
+  if (wd === undefined) wdCache.set(iso, (wd = (fromIso(iso).getDay() + 6) % 7));
+  return wd;
+};
 /** Tag, an dem eine erledigte Aufgabe zählt (Tagesaufgabe: ihr Tag, allgemeine: Tag des Abhakens). */
 export const doneDay = (t: FactTask) => t.date ?? t.doneAt?.slice(0, 10) ?? null;
 /** Aufgaben, die du selbst angelegt hast (ohne Daily Aufgaben und ausgeblendete verpasste). */
@@ -40,8 +46,19 @@ export interface Recurring {
   measuredN: number;
 }
 
+const recurringCache = new WeakMap<InsightData, Recurring[]>();
+
 /** Aufgaben (ohne Dailys), die du an mindestens 3 verschiedenen Tagen erledigt hast. */
 export function recurringTasks(data: InsightData): Recurring[] {
+  // mehrere Regeln und die Statistik-Karte fragen dieselben Daten ab
+  const cached = recurringCache.get(data);
+  if (cached) return cached;
+  const result = computeRecurring(data);
+  recurringCache.set(data, result);
+  return result;
+}
+
+function computeRecurring(data: InsightData): Recurring[] {
   const today = data.today;
   const byTask = workByTask(data.work);
   const groups = new Map<string, FactTask[]>();
@@ -99,10 +116,18 @@ export interface Capacity {
  * 28 Tage (ab 5). Nur vergangene Tage zählen.
  */
 export function capacityFor(doneMinutes: Map<string, number>, date: string, today: string): Capacity | null {
-  const past = [...doneMinutes].filter(([d, m]) => d < today && m > 0);
-  const same = past.filter(([d]) => d >= addDays(today, -84) && wdIndex(d) === wdIndex(date)).map(([, m]) => m);
+  // Grenzen einmal berechnen, Wochentag nur für Tage im Fenster (wird für viele Tage aufgerufen)
+  const from84 = addDays(today, -84);
+  const from28 = addDays(today, -28);
+  const wd = wdIndex(date);
+  const same: number[] = [];
+  const recent: number[] = [];
+  for (const [d, m] of doneMinutes) {
+    if (d >= today || d < from84 || m <= 0) continue;
+    if (wdIndex(d) === wd) same.push(m);
+    if (d >= from28) recent.push(m);
+  }
   if (same.length >= 3) return { minutes: median(same)!, weekday: true, samples: same.length };
-  const recent = past.filter(([d]) => d >= addDays(today, -28)).map(([, m]) => m);
   if (recent.length >= 5) return { minutes: median(recent)!, weekday: false, samples: recent.length };
   return null;
 }

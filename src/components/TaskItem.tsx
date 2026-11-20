@@ -1,12 +1,12 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
-  ArrowRight, CalendarClock, CalendarPlus, Check, ChevronDown, ChevronLeft, Ellipsis, GripVertical, Inbox,
+  ArrowRight, CalendarClock, CalendarDays, CalendarPlus, Check, ChevronDown, ChevronLeft, CopyPlus, Ellipsis, GripVertical,
   ListChecks, MessageSquareText, Pause, Play, Repeat, SkipForward, Square, Sun, TextAlignStart, Timer, Trash, Undo2,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Fragment, memo, useEffect, useRef, useState, type HTMLAttributes } from "react";
-import { completeToday, copyToDay, deleteTask, moveTask, pauseWork, skipTasks, startWork, stopWork, unskipTask } from "../lib/actions";
+import { completeToday, copyTask, deleteTask, moveTask, pauseWork, sendTo, skipTasks, startWork, stopWork, unskipTask } from "../lib/actions";
 import { formatClock, formatWorked, liveSeconds, parseWorked, useNow, workedInput } from "../lib/work";
 import { api } from "../lib/api";
 import { addDays, formatRelative, formatShort } from "../lib/dates";
@@ -15,7 +15,7 @@ import { attempt, useSaveOnLeave, useStore, useTextSaver } from "../lib/store";
 import type { SkipReason, Task } from "../lib/types";
 import { CategoryChips, CategoryLabel } from "./CategoryPicker";
 import { Checkbox } from "./Checkbox";
-import { DatePicker } from "./DatePicker";
+import { DestinationPicker } from "./DestinationPicker";
 import { EffortFields, EffortMeta } from "./Effort";
 import { MenuItem, MenuLabel, MenuSeparator, Popover } from "./Popover";
 import { SubtaskList } from "./SubtaskList";
@@ -54,13 +54,26 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps, group
   const categories = useStore((s) => s.categories);
   const today = useStore((s) => s.today);
   const [expanded, setExpanded] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(false);
+  useEffect(() => {
+    if (!expanded) setEditingTitle(false);
+  }, [expanded]);
+  // Menü über „…“ (point = null) oder per Rechtsklick an der Mausposition
+  const [menu, setMenu] = useState<{ point: { x: number; y: number } | null } | null>(null);
+  const closeTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(closeTimer.current), []);
   const selected = useStore((s) => !!s.selection[task.id]);
   const selecting = useStore((s) => s.selectionAnchor !== null);
   // ausgewählte Aufgabe immer mit aktuellem Stand (für Aktionen und „Rückgängig“)
   useEffect(() => {
     if (selected) useStore.getState().refreshSelected(task);
   }, [task, selected]);
-  /** ⌘-Klick: einzeln auswählen · ⇧-Klick: Bereich. Sonst: Auswahl aufheben, auf-/zuklappen. */
+  const onTitle = (e: React.MouseEvent) => !!(e.target as HTMLElement).closest("[data-title-text]");
+  /**
+   * ⌘-Klick: einzeln auswählen · ⇧-Klick: Bereich. Sonst: auf-/zuklappen.
+   * Ein Klick auf den Namen einer offenen Aufgabe schließt sie kurz verzögert –
+   * kommt ein zweiter Klick (Doppelklick), wird stattdessen umbenannt.
+   */
   const onRowClick = (e: React.MouseEvent) => {
     const s = useStore.getState();
     if (e.metaKey || e.shiftKey) {
@@ -68,8 +81,29 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps, group
       s.toggleSelect(task, context, group ?? [task], e.shiftKey);
       return;
     }
+    if (e.detail > 1) return; // zweiter Klick eines Doppelklicks
     if (selecting) s.clearSelection();
+    if (expanded && onTitle(e)) {
+      closeTimer.current = window.setTimeout(() => setExpanded(false), 220);
+      return;
+    }
     setExpanded((x) => !x);
+  };
+  /** Doppelklick auf den Namen: umbenennen (eine zugeklappte Aufgabe klappt dabei auf). */
+  const onRowDoubleClick = (e: React.MouseEvent) => {
+    if (e.metaKey || e.shiftKey || !onTitle(e)) return;
+    window.clearTimeout(closeTimer.current);
+    setExpanded(true);
+    setEditingTitle(true);
+  };
+  const onContextMenu = (e: React.MouseEvent) => {
+    // in Eingabefeldern (z. B. beim Umbenennen) bleibt das normale Text-Menü
+    const el = e.target as HTMLElement;
+    if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") return;
+    e.preventDefault();
+    window.clearTimeout(closeTimer.current);
+    if (selecting) useStore.getState().clearSelection();
+    setMenu({ point: { x: e.clientX, y: e.clientY } });
   };
   const [checked, setChecked] = useState(task.done);
   const timer = useRef<number | undefined>(undefined);
@@ -154,8 +188,10 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps, group
             aria-label={`Aufgabe „${task.title}“`}
             aria-selected={selecting ? selected : undefined}
             onClick={onRowClick}
-            // ⇧-Klick soll keinen Text markieren
-            onMouseDown={(e) => e.shiftKey && e.preventDefault()}
+            onDoubleClick={onRowDoubleClick}
+            onContextMenu={onContextMenu}
+            // ⇧-Klick und Doppelklick sollen keinen Text markieren
+            onMouseDown={(e) => (e.shiftKey || e.detail > 1) && e.preventDefault()}
             onKeyDown={(e) => {
               if (e.target !== e.currentTarget) return;
               if (e.key === "Enter") {
@@ -182,11 +218,21 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps, group
               }
             />
             <div className="min-w-0 flex-1">
-              {expanded ? (
-                <TitleInput task={task} />
+              {expanded && editingTitle ? (
+                <TitleInput task={task} onDone={() => setEditingTitle(false)} />
               ) : (
                 <div
-                  className={`truncate text-[14px] transition-colors duration-200 ${
+                  data-title-text
+                  title={expanded ? "Doppelklick zum Umbenennen" : undefined}
+                  tabIndex={expanded ? 0 : -1}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && expanded) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setEditingTitle(true);
+                    }
+                  }}
+                  className={`truncate text-[14px] outline-offset-2 transition-colors duration-200 ${expanded ? "font-medium" : ""} ${
                     checked ? "text-ink-3 line-through decoration-ink-3/50" : skipped ? "text-ink-3" : "text-ink"
                   }`}
                 >
@@ -201,12 +247,28 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps, group
                       {reasonLabel(task.skipReason) ?? "Übersprungen"}
                     </span>
                   )}
-                  {task.kind === "daily" && (
-                    <span className="inline-flex items-center gap-1 text-accent-text/80" title="Daily Aufgabe – wiederholt sich jeden Tag">
-                      <Repeat size={11} strokeWidth={2.2} />
-                      Daily
-                    </span>
-                  )}
+                  {task.kind === "daily" &&
+                    (task.templateId !== null && !task.templateDeleted ? (
+                      // führt direkt zur Vorlage – dort ändert man die Routine für alle künftigen Tage
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          useStore.getState().openTemplate(task.templateId!);
+                        }}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        title="Daily Vorlage bearbeiten"
+                        className="-mx-1 inline-flex items-center gap-1 rounded px-1 text-accent-text/80 hover:bg-accent-soft hover:text-accent-text"
+                      >
+                        <Repeat size={11} strokeWidth={2.2} />
+                        Daily
+                      </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-accent-text/80" title="Daily Aufgabe – wiederholt sich jeden Tag">
+                        <Repeat size={11} strokeWidth={2.2} />
+                        Daily
+                      </span>
+                    ))}
                   {context === "overdue" && task.date && (
                     <span className="inline-flex items-center gap-1 text-ink-2">
                       <CalendarClock size={12} />
@@ -254,7 +316,15 @@ export const TaskItem = memo(function TaskItem({ task, context, dragProps, group
                 </button>
               )}
               <WorkControl task={task} checked={checked} />
-              <TaskMenu task={task} context={context} visible={expanded} />
+              <TaskMenu
+                task={task}
+                context={context}
+                visible={expanded}
+                open={menu !== null}
+                point={menu?.point ?? null}
+                onOpen={() => setMenu({ point: null })}
+                onClose={() => setMenu(null)}
+              />
               <button
                 type="button"
                 aria-label={expanded ? "Zuklappen" : "Aufklappen"}
@@ -420,9 +490,14 @@ function WorkTimeField({ task }: { task: Task }) {
   );
 }
 
-function TitleInput({ task }: { task: Task }) {
+/** Umbenennen (nach Doppelklick): Enter oder Verlassen speichert, Esc bricht ab. */
+function TitleInput({ task, onDone }: { task: Task; onDone: () => void }) {
   const [value, setValue] = useState(task.title);
   const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
   useEffect(() => {
     if (document.activeElement !== ref.current) setValue(task.title);
   }, [task.title]);
@@ -441,14 +516,18 @@ function TitleInput({ task }: { task: Task }) {
         leave.changed();
       }}
       onClick={(e) => e.stopPropagation()}
-      onBlur={leave.commit}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onBlur={() => {
+        leave.commit();
+        onDone();
+      }}
       onKeyDown={(e) => {
         if (!e.metaKey) e.stopPropagation(); // ⌘-Kürzel (Ansicht wechseln, ⌘N) gelten auch beim Tippen
         if (e.key === "Enter") ref.current?.blur();
         if (e.key === "Escape") {
           leave.cancel();
           setValue(task.title);
-          setTimeout(() => ref.current?.blur());
+          onDone();
         }
       }}
       className="-my-0.5 w-full bg-transparent py-0.5 text-[14px] font-medium text-ink outline-none"
@@ -585,28 +664,100 @@ export function NotesField({ value, onSave }: { value: string; onSave: (v: strin
   );
 }
 
-type MenuPage = "main" | "date" | "reason";
+type MenuPage = "main" | "dest" | "reason";
 
-function TaskMenu({ task, context, visible }: { task: Task; context: TaskContext; visible: boolean }) {
+/** Menü einer Aufgabe – über „…“ oder Rechtsklick (`point`). */
+function TaskMenu({
+  task, context, visible, open, point, onOpen, onClose,
+}: {
+  task: Task;
+  context: TaskContext;
+  visible: boolean;
+  open: boolean;
+  point: { x: number; y: number } | null;
+  onOpen: () => void;
+  onClose: () => void;
+}) {
   const today = useStore((s) => s.today);
-  const setView = useStore((s) => s.setView);
-  const [open, setOpen] = useState(false);
   const [page, setPage] = useState<MenuPage>("main");
   const anchor = useRef<HTMLButtonElement>(null);
   const close = () => {
-    setOpen(false);
+    onClose();
     setTimeout(() => setPage("main"), 150);
+  };
+  const run = (action: () => unknown) => () => {
+    close();
+    action();
   };
   const tomorrow = addDays(today, 1);
   const isGeneral = context === "general";
   const isDaily = task.kind === "daily";
   const skippable = canSkip(task, today);
-  /** Allgemeine Aufgaben werden kopiert, Tagesaufgaben verschoben. */
-  const toDay = (date: string) => {
-    close();
-    if (isGeneral) copyToDay(task, date);
-    else moveTask(task, date);
-  };
+  const movable = !isDaily && !task.skipped;
+
+  const groups = [
+    task.skipped && (
+      <Fragment key="skipped">
+        <MenuLabel>Übersprungen</MenuLabel>
+        <MenuItem icon={<Undo2 size={15} />} onClick={run(() => unskipTask(task))}>
+          Wieder öffnen
+        </MenuItem>
+        <MenuItem icon={<MessageSquareText size={15} />} onClick={() => setPage("reason")} hint={reasonLabel(task.skipReason) ?? undefined}>
+          Grund …
+        </MenuItem>
+      </Fragment>
+    ),
+    // Starten/Pausieren gibt es direkt in der Zeile (▶/⏸)
+    task.inProgress && canWork(task) && (
+      <MenuItem key="work" icon={<Square size={14} />} onClick={run(() => stopWork(task))}>
+        Nicht mehr in Arbeit
+      </MenuItem>
+    ),
+    movable &&
+      (isGeneral ? (
+        // allgemeine Aufgaben werden eingeplant: Kopie auf dem Tag, das Original bleibt
+        <Fragment key="plan">
+          <MenuItem icon={<Sun size={15} />} onClick={run(() => copyTask(task, today))}>
+            Für heute
+          </MenuItem>
+          <MenuItem icon={<ArrowRight size={15} />} onClick={run(() => copyTask(task, tomorrow))}>
+            Für morgen
+          </MenuItem>
+          <MenuItem icon={<CalendarDays size={15} />} onClick={() => setPage("dest")}>
+            Woanders hin …
+          </MenuItem>
+        </Fragment>
+      ) : (
+        <Fragment key="move">
+          {task.date !== today && (
+            <MenuItem icon={<Sun size={15} />} onClick={run(() => moveTask(task, today))}>
+              Auf heute
+            </MenuItem>
+          )}
+          {task.date !== tomorrow && (
+            <>
+              <MenuItem icon={<ArrowRight size={15} />} onClick={run(() => moveTask(task, tomorrow))}>
+                Auf morgen
+              </MenuItem>
+              <MenuItem icon={<CopyPlus size={15} />} onClick={run(() => copyTask(task, tomorrow))}>
+                Auch morgen
+              </MenuItem>
+            </>
+          )}
+          <MenuItem icon={<CalendarDays size={15} />} onClick={() => setPage("dest")}>
+            Woanders hin …
+          </MenuItem>
+        </Fragment>
+      )),
+    skippable && (
+      <MenuItem key="skip" icon={<SkipForward size={15} />} onClick={run(() => skipTasks([task]))}>
+        Überspringen
+      </MenuItem>
+    ),
+    <MenuItem key="delete" danger icon={<Trash size={15} />} onClick={run(() => deleteTask(task))}>
+      Löschen
+    </MenuItem>,
+  ].filter(Boolean);
 
   return (
     <>
@@ -614,142 +765,37 @@ function TaskMenu({ task, context, visible }: { task: Task; context: TaskContext
         ref={anchor}
         type="button"
         aria-label="Aktionen"
-        onClick={() => setOpen((o) => !o)}
+        title="Aktionen (auch per Rechtsklick)"
+        onClick={() => (open ? close() : onOpen())}
         className={`grid size-7 place-items-center rounded-lg text-ink-3 transition hover:bg-surface-2 hover:text-ink-2 focus-visible:opacity-100 ${
           visible || open ? "opacity-100" : "opacity-0 group-hover/row:opacity-100"
         }`}
       >
         <Ellipsis size={16} />
       </button>
-      <Popover open={open} onClose={close} anchor={anchor} width={page === "date" ? 264 : 236}>
+      <Popover open={open} onClose={close} anchor={anchor} point={point} width={page === "dest" ? 264 : 220}>
         {page === "main" && (
           <div>
-            {[
-              task.skipped && (
-                <Fragment key="skipped">
-                  <MenuLabel>Übersprungen</MenuLabel>
-                  <MenuItem
-                    icon={<Undo2 size={15} />}
-                    onClick={() => {
-                      close();
-                      unskipTask(task);
-                    }}
-                  >
-                    Wieder öffnen
-                  </MenuItem>
-                  <MenuItem
-                    icon={<MessageSquareText size={15} />}
-                    onClick={() => setPage("reason")}
-                    hint={reasonLabel(task.skipReason) ?? undefined}
-                  >
-                    Grund …
-                  </MenuItem>
-                </Fragment>
-              ),
-              canWork(task) && (
-                <Fragment key="work">
-                  {!task.inProgress && (
-                    <MenuItem icon={<Play size={15} />} onClick={() => (close(), startWork(task))}>
-                      Starten
-                    </MenuItem>
-                  )}
-                  {task.inProgress && task.runningSince !== null && (
-                    <MenuItem icon={<Pause size={15} />} onClick={() => (close(), pauseWork(task))}>
-                      Pausieren
-                    </MenuItem>
-                  )}
-                  {task.inProgress && task.runningSince === null && (
-                    <MenuItem icon={<Play size={15} />} onClick={() => (close(), startWork(task))}>
-                      Weiter
-                    </MenuItem>
-                  )}
-                  {task.inProgress && (
-                    <MenuItem icon={<Square size={14} />} onClick={() => (close(), stopWork(task))}>
-                      Nicht mehr in Arbeit
-                    </MenuItem>
-                  )}
-                </Fragment>
-              ),
-              !isDaily && !task.skipped && (
-                <Fragment key="move">
-                  <MenuLabel>{isGeneral ? "Einplanen (als Kopie)" : "Verschieben"}</MenuLabel>
-                  {task.date !== today && (
-                    <MenuItem icon={<Sun size={15} />} onClick={() => toDay(today)}>
-                      {isGeneral ? "Für heute" : "Auf heute"}
-                    </MenuItem>
-                  )}
-                  {task.date !== tomorrow && (
-                    <MenuItem icon={<ArrowRight size={15} />} onClick={() => toDay(tomorrow)}>
-                      {isGeneral ? "Für morgen" : "Auf morgen"}
-                    </MenuItem>
-                  )}
-                  <MenuItem icon={<CalendarPlus size={15} />} onClick={() => setPage("date")}>
-                    Anderer Tag …
-                  </MenuItem>
-                  {!isGeneral && (
-                    <MenuItem
-                      icon={<Inbox size={15} />}
-                      onClick={() => {
-                        close();
-                        moveTask(task, null);
-                      }}
-                    >
-                      Später erledigen
-                    </MenuItem>
-                  )}
-                </Fragment>
-              ),
-              (skippable || (isDaily && task.templateId !== null && !task.templateDeleted)) && (
-                <Fragment key="more">
-                  {skippable && (
-                    <MenuItem
-                      icon={<SkipForward size={15} />}
-                      onClick={() => {
-                        close();
-                        skipTasks([task]);
-                      }}
-                    >
-                      Überspringen
-                    </MenuItem>
-                  )}
-                  {isDaily && task.templateId !== null && !task.templateDeleted && (
-                    <MenuItem
-                      icon={<Repeat size={15} />}
-                      onClick={() => {
-                        close();
-                        setView("daily");
-                      }}
-                    >
-                      Daily Vorlage bearbeiten
-                    </MenuItem>
-                  )}
-                </Fragment>
-              ),
-              <MenuItem
-                key="delete"
-                danger
-                icon={<Trash size={15} />}
-                onClick={() => {
-                  close();
-                  deleteTask(task);
-                }}
-              >
-                Löschen
-              </MenuItem>,
-            ]
-              .filter(Boolean)
-              .map((group, i) => (
-                <Fragment key={i}>
-                  {i > 0 && <MenuSeparator />}
-                  {group}
-                </Fragment>
-              ))}
+            {groups.map((group, i) => (
+              <Fragment key={i}>
+                {i > 0 && <MenuSeparator />}
+                {group}
+              </Fragment>
+            ))}
           </div>
         )}
-        {page === "date" && (
+        {page === "dest" && (
           <div>
-            <BackButton onClick={() => setPage("main")} label={isGeneral ? "Tag zum Einplanen wählen" : "Verschieben auf …"} />
-            <DatePicker today={today} value={task.date} min={today} onSelect={toDay} />
+            <BackButton onClick={() => setPage("main")} label="Woanders hin" />
+            <DestinationPicker
+              today={today}
+              current={task.date}
+              defaultKeep={isGeneral}
+              onPick={(date, keep) => {
+                close();
+                sendTo(task, date, keep);
+              }}
+            />
           </div>
         )}
         {page === "reason" && (
@@ -786,13 +832,21 @@ function BackButton({ onClick, label }: { onClick: () => void; label: string }) 
   );
 }
 
-/** Darstellung beim Ziehen. */
-export function TaskRowPreview({ task }: { task: Task }) {
+/** Darstellung beim Ziehen – mit „+ Kopie“, wenn beim Ablegen kopiert wird (⌥). */
+export function TaskRowPreview({ task, copy = false }: { task: Task; copy?: boolean }) {
   return (
-    <div className="flex min-h-[46px] cursor-grabbing items-center gap-3 rounded-xl border border-line-strong bg-surface py-2 pl-3.5 pr-4 shadow-pop">
+    <div className="relative flex min-h-[46px] cursor-grabbing items-center gap-3 rounded-xl border border-line-strong bg-surface py-2 pl-3.5 pr-4 shadow-pop">
       <span className="size-5 shrink-0 rounded-full border-[1.5px] border-ink-3" />
       <span className="truncate text-[14px]">{task.title}</span>
       {task.date && <span className="ml-auto shrink-0 text-[12px] text-ink-3">{formatShort(task.date)}</span>}
+      {copy && (
+        <span
+          data-testid="drag-copy-badge"
+          className="absolute -right-2 -top-2 inline-flex items-center gap-0.5 rounded-full bg-success px-1.5 py-0.5 text-[11px] font-semibold text-white shadow-card"
+        >
+          + Kopie
+        </span>
+      )}
     </div>
   );
 }

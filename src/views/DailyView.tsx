@@ -93,7 +93,38 @@ function TemplateItem({
   template, dragProps, dragging,
 }: { template: Template; dragProps: React.HTMLAttributes<HTMLElement>; dragging: boolean }) {
   const categories = useStore((s) => s.categories);
+  const focus = useStore((s) => s.focusTemplate);
   const [expanded, setExpanded] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const closeTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(closeTimer.current), []);
+  useEffect(() => {
+    if (!expanded) setEditingTitle(false);
+  }, [expanded]);
+  // vom Daily-Etikett einer Aufgabe hierher gesprungen: diese Vorlage öffnen
+  useEffect(() => {
+    if (focus !== template.id) return;
+    setExpanded(true);
+    window.setTimeout(() => rowRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }), 80);
+    useStore.getState().clearFocusTemplate();
+  }, [focus, template.id]);
+  const onTitle = (e: React.MouseEvent) => !!(e.target as HTMLElement).closest("[data-title-text]");
+  /** wie bei Aufgaben: Klick klappt auf/zu, Doppelklick auf den Namen benennt um */
+  const onRowClick = (e: React.MouseEvent) => {
+    if (e.detail > 1) return;
+    if (expanded && onTitle(e)) {
+      closeTimer.current = window.setTimeout(() => setExpanded(false), 220);
+      return;
+    }
+    setExpanded((x) => !x);
+  };
+  const onRowDoubleClick = (e: React.MouseEvent) => {
+    if (!onTitle(e)) return;
+    window.clearTimeout(closeTimer.current);
+    setExpanded(true);
+    setEditingTitle(true);
+  };
   const category = categories.find((c) => c.id === template.categoryId);
 
   const remove = async () => {
@@ -122,8 +153,9 @@ function TemplateItem({
       exit={{ opacity: 0, height: 0 }}
       transition={{ duration: 0.2 }}
     >
-      <div className="pb-1.5">
+      <div className="pb-1.5" ref={rowRef}>
         <div
+          data-template-title={template.title}
           className={`group/row relative rounded-xl border bg-surface transition-[border-color,box-shadow,opacity] ${
             expanded || dragging ? "border-line-strong shadow-pop" : "border-line shadow-card hover:border-line-strong"
           }`}
@@ -134,7 +166,9 @@ function TemplateItem({
             tabIndex={0}
             aria-expanded={expanded}
             aria-label={`Daily Aufgabe „${template.title}“`}
-            onClick={() => setExpanded((e) => !e)}
+            onClick={onRowClick}
+            onDoubleClick={onRowDoubleClick}
+            onMouseDown={(e) => e.detail > 1 && e.preventDefault()}
             onKeyDown={(e) => {
               if (e.target !== e.currentTarget) return;
               if (e.key === "Enter") {
@@ -151,7 +185,25 @@ function TemplateItem({
               <Repeat size={14} strokeWidth={2.2} />
             </span>
             <div className={`min-w-0 flex-1 transition-opacity ${template.active ? "" : "opacity-55"}`}>
-              {expanded ? <TemplateTitle template={template} /> : <div className="truncate text-[14px]">{template.title}</div>}
+              {expanded && editingTitle ? (
+                <TemplateTitle template={template} onDone={() => setEditingTitle(false)} />
+              ) : (
+                <div
+                  data-title-text
+                  title={expanded ? "Doppelklick zum Umbenennen" : undefined}
+                  tabIndex={expanded ? 0 : -1}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && expanded) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setEditingTitle(true);
+                    }
+                  }}
+                  className={`truncate text-[14px] outline-offset-2 ${expanded ? "font-medium" : ""}`}
+                >
+                  {template.title}
+                </div>
+              )}
               <div className="mt-0.5 flex items-center gap-3 text-[12px] text-ink-3">
                 {!template.active && <span>Pausiert</span>}
                 {category && <CategoryLabel category={category} />}
@@ -236,9 +288,13 @@ function TemplateItem({
   );
 }
 
-function TemplateTitle({ template }: { template: Template }) {
+function TemplateTitle({ template, onDone }: { template: Template; onDone: () => void }) {
   const [value, setValue] = useState(template.title);
   const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
   useEffect(() => {
     if (document.activeElement !== ref.current) setValue(template.title);
   }, [template.title]);
@@ -257,14 +313,18 @@ function TemplateTitle({ template }: { template: Template }) {
         leave.changed();
       }}
       onClick={(e) => e.stopPropagation()}
-      onBlur={leave.commit}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onBlur={() => {
+        leave.commit();
+        onDone();
+      }}
       onKeyDown={(e) => {
         if (!e.metaKey) e.stopPropagation(); // ⌘-Kürzel (Ansicht wechseln, ⌘N) gelten auch beim Tippen
         if (e.key === "Enter") ref.current?.blur();
         if (e.key === "Escape") {
           leave.cancel();
           setValue(template.title);
-          setTimeout(() => ref.current?.blur());
+          onDone();
         }
       }}
       className="-my-0.5 w-full bg-transparent py-0.5 text-[14px] font-medium text-ink outline-none"

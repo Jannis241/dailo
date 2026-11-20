@@ -1,11 +1,11 @@
-import { ArrowRight, CalendarPlus, Check, ChevronDown, ChevronLeft, Inbox, SkipForward, Sun, Trash, X } from "lucide-react";
+import { ArrowRight, CalendarDays, Check, ChevronDown, ChevronLeft, CopyPlus, SkipForward, Sun, Trash, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useRef, useState } from "react";
-import { completeMany, deleteMany, moveMany, skipTasks } from "../lib/actions";
+import { completeMany, deleteMany, sendMany, skipTasks } from "../lib/actions";
 import { addDays } from "../lib/dates";
 import { canSkip } from "../lib/skip";
 import { useStore } from "../lib/store";
-import { DatePicker } from "./DatePicker";
+import { DestinationPicker } from "./DestinationPicker";
 import { MenuItem, Popover } from "./Popover";
 
 /**
@@ -30,7 +30,11 @@ export function SelectionBar() {
     clear();
     action();
   };
-  const to = (date: string | null) => run(() => moveMany(items, date));
+  /** allgemeine Aufgaben werden eingeplant (Kopie), Tagesaufgaben verschoben – wie einzeln */
+  const to = (date: string | null, keep = general) => run(() => sendMany(items, date, keep));
+  const dates = new Set(items.map((i) => i.task.date));
+  const current = dates.size === 1 ? [...dates][0] : undefined;
+  const tomorrow = addDays(today, 1);
 
   return (
     <AnimatePresence>
@@ -74,20 +78,20 @@ export function SelectionBar() {
           <Popover open={menu !== "closed"} onClose={() => setMenu("closed")} anchor={anchor} align="start" width={menu === "date" ? 264 : 220}>
             {menu === "main" && (
               <div>
-                <MenuItem icon={<Sun size={15} />} onClick={() => to(today)}>
+                <MenuItem icon={<Sun size={15} />} onClick={() => to(today)} disabled={current === today}>
                   {general ? "Für heute" : "Auf heute"}
                 </MenuItem>
-                <MenuItem icon={<ArrowRight size={15} />} onClick={() => to(addDays(today, 1))}>
+                <MenuItem icon={<ArrowRight size={15} />} onClick={() => to(tomorrow)} disabled={current === tomorrow}>
                   {general ? "Für morgen" : "Auf morgen"}
                 </MenuItem>
-                <MenuItem icon={<CalendarPlus size={15} />} onClick={() => setMenu("date")}>
-                  Anderer Tag …
-                </MenuItem>
                 {!general && (
-                  <MenuItem icon={<Inbox size={15} />} onClick={() => to(null)}>
-                    Später erledigen
+                  <MenuItem icon={<CopyPlus size={15} />} onClick={() => to(tomorrow, true)} disabled={current === tomorrow}>
+                    Auch morgen
                   </MenuItem>
                 )}
+                <MenuItem icon={<CalendarDays size={15} />} onClick={() => setMenu("date")}>
+                  Woanders hin …
+                </MenuItem>
               </div>
             )}
             {menu === "date" && (
@@ -97,9 +101,9 @@ export function SelectionBar() {
                   onClick={() => setMenu("main")}
                   className="mb-1 flex w-full items-center gap-1 rounded-lg px-1.5 py-1.5 text-[12px] font-medium text-ink-2 hover:bg-surface-2"
                 >
-                  <ChevronLeft size={14} /> {general ? "Tag zum Einplanen wählen" : "Verschieben auf …"}
+                  <ChevronLeft size={14} /> Woanders hin
                 </button>
-                <DatePicker today={today} value={null} min={today} onSelect={(d) => to(d)} />
+                <DestinationPicker today={today} current={current} defaultKeep={general} onPick={(d, keep) => to(d, keep)} />
               </div>
             )}
           </Popover>

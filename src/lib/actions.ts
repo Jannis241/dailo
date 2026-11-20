@@ -53,14 +53,28 @@ export async function restorePostponed(item: Postponed) {
   });
 }
 
-/** Kopiert (z. B. eine allgemeine Aufgabe) auf einen Tag. Das Original bleibt bestehen. */
-export async function copyToDay(task: Task, date: string) {
-  const copy = await mutate(() => api.copyTaskToDay(task.id, date));
+/** Zielname für Meldungen: „morgen“, „Fr 21.11.“ oder „Allgemein“. */
+const destLabel = (date: string | null) => (date ? formatRelativeInline(date, today()) : "Allgemein");
+
+/**
+ * **Kopiert** eine Aufgabe auf einen Tag oder (`null`) nach Allgemein – das
+ * Original bleibt, wo es ist (z. B. „Auch morgen“ oder eine allgemeine Aufgabe einplanen).
+ */
+export async function copyTask(task: Task, date: string | null) {
+  const copy = await mutate(() => api.copyTask(task.id, date));
   if (!copy) return;
   toast({
-    message: `Für ${formatRelativeInline(date, today())} eingeplant`,
+    message:
+      task.date === null && date
+        ? `Für ${destLabel(date)} eingeplant`
+        : `${quote(task.title)} ${date ? `auch für ${destLabel(date)} eingeplant` : "auch in Allgemein abgelegt"}`,
     action: { label: "Rückgängig", run: () => void mutate(() => api.deleteTask(copy.id)) },
   });
+}
+
+/** Woandershin: verschieben oder – mit „Auch hier behalten“ – kopieren. */
+export function sendTo(task: Task, date: string | null, keep: boolean) {
+  return keep ? copyTask(task, date) : moveTask(task, date);
 }
 
 /**
@@ -202,36 +216,38 @@ export async function completeMany(items: Selected[]) {
   });
 }
 
-/** Verschieben (Tagesaufgaben) bzw. als Kopie einplanen (allgemeine). Dailys und Übersprungenes bleiben. */
-export async function moveMany(items: Selected[], date: string | null) {
-  const tasks = items.map((i) => i.task).filter((x) => x.kind !== "daily" && !x.skipped);
-  const general = tasks.length > 0 && tasks.every((x) => x.date === null);
-  if (general) {
-    if (!date) return;
+/**
+ * Mehrere Aufgaben woandershin: verschieben oder (`keep`) kopieren. Daily
+ * Aufgaben und Übersprungenes bleiben, ebenso Aufgaben, die schon dort stehen.
+ */
+export async function sendMany(items: Selected[], date: string | null, keep: boolean) {
+  const all = items.map((i) => i.task).filter((x) => x.kind !== "daily" && !x.skipped);
+  const tasks = all.filter((x) => x.date !== date);
+  const kept = items.length - tasks.length;
+  const rest = kept ? ` · ${kept} unverändert` : "";
+  if (!tasks.length) {
+    if (items.some((i) => i.task.kind === "daily")) toast({ message: "Daily Aufgaben bleiben an ihrem Tag." });
+    return;
+  }
+  if (keep) {
     const copies: number[] = [];
     const ok = await attempt(async () => {
-      for (const x of tasks) copies.push((await api.copyTaskToDay(x.id, date)).id);
+      for (const x of tasks) copies.push((await api.copyTask(x.id, date)).id);
     });
     if (!ok) return;
     toast({
-      message: `${count(copies.length)} für ${formatRelativeInline(date, today())} eingeplant`,
+      message: `${count(copies.length)} ${date ? `auch für ${destLabel(date)} eingeplant` : "auch in Allgemein abgelegt"}${rest}`,
       action: { label: "Rückgängig", run: () => void mutate(async () => { for (const id of copies) await api.deleteTask(id); }) },
     });
     return;
   }
-  const moving = tasks.filter((x) => x.date !== date);
-  if (!moving.length) {
-    if (items.some((i) => i.task.kind === "daily")) toast({ message: "Daily Aufgaben bleiben an ihrem Tag." });
-    return;
-  }
   const ok = await attempt(async () => {
-    for (const x of moving) await api.moveTask(x.id, date);
+    for (const x of tasks) await api.moveTask(x.id, date);
   });
   if (!ok) return;
-  const kept = items.length - moving.length;
   toast({
-    message: `${count(moving.length)} ${date ? `auf ${formatRelativeInline(date, today())}` : "in die allgemeinen Aufgaben"} verschoben${kept ? ` · ${kept} unverändert` : ""}`,
-    action: { label: "Rückgängig", run: () => void mutate(async () => { for (const x of moving) await undoMove(x); }) },
+    message: `${count(tasks.length)} ${date ? `auf ${destLabel(date)}` : "nach Allgemein"} verschoben${rest}`,
+    action: { label: "Rückgängig", run: () => void mutate(async () => { for (const x of tasks) await undoMove(x); }) },
   });
 }
 

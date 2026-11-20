@@ -43,14 +43,15 @@ Voraussetzung: macOS 11 (Big Sur) oder neuer – Apple-Chip (M1 und neuer) und I
   - Hakst du eine Aufgabe an einem **zukünftigen Tag** ab (vorgearbeitet), kommt sie ebenfalls auf heute und zählt heute. Umplanen in der Zukunft zählt nicht als Verschiebung.
   - Hakst du in der Wochenübersicht direkt an einem **vergangenen Tag** ab, zählt sie an diesem Tag – zum Nachtragen, wenn du sie damals erledigt, aber vergessen hast abzuhaken.
   - In beiden ersten Fällen erscheint eine Meldung mit **Rückgängig**.
-- **Aufklappen:** Aufgabe anklicken. Dort bearbeitest du Titel, **Notizen**, **Unteraufgaben** (eigene Haken, per Ziehen sortierbar, Klick auf den Text zum Umbenennen), **Aufwand** und **Kategorie**.
-- **Aufwand (optional):** Schwierigkeit 1–10 und geschätzte Dauer (Schnellwahl oder eigene Minuten). In der Zeile steht die **geschätzte** Dauer mit einer Uhr 🕒, die **gemessene** Zeit aus „In Arbeit“ mit einer Stoppuhr ⏱. Über der Liste eines Tages steht neben der noch geplanten Zeit, wie viel du an diesem Tag **schon geschafft** hast (✓ … geschafft): alle an diesem Tag gemessene Zeit – auch an allgemeinen Aufgaben oder Aufgaben anderer Tage, die laufende zählt live mit – plus die geschätzte Dauer abgehakter Aufgaben, an denen nie Zeit gemessen wurde. Der Tooltip zeigt, wie viel davon gemessen und wie viel geschätzt ist.
-- **Welcher Tag?** Gemessene Zeit zählt an dem Tag, an dem sie gelaufen ist – eine Sitzung über Mitternacht wird aufgeteilt. Von Hand nachgetragene Zeit zählt am Tag der Aufgabe (nie in der Zukunft; bei allgemeinen Aufgaben am Tag des Nachtragens). Korrigierst du die Zeit nach unten, wird zuerst am Tag der Aufgabe, dann an den jüngsten Tagen abgezogen. Diese Regeln gelten überall – auch für Arbeitszeit, Wochenvergleich und Erkenntnisse in der Statistik. Erneutes Klicken auf den gewählten Wert entfernt ihn. Über jeder Liste steht die Summe der geschätzten Zeit.
+- **Aufklappen & zuklappen:** Aufgabe anklicken – auch ein Klick auf den Namen klappt nur auf oder zu. Aufgeklappt bearbeitest du **Notizen**, **Unteraufgaben** (eigene Haken, per Ziehen sortierbar), **Aufwand** und **Kategorie**.
+- **Umbenennen = Doppelklick:** Doppelklick auf den Namen einer Aufgabe, einer Unteraufgabe, einer Daily-Vorlage oder auf die gearbeitete Zeit macht den Text bearbeitbar. **Enter** speichert, **Esc** bricht ab. (Per Tastatur: Tab bis zum Namen, dann Enter.)
+- **Aufwand (optional):** Schwierigkeit 1–10 und geschätzte Dauer (Schnellwahl oder eigene Minuten). In der Zeile steht die **geschätzte** Dauer mit einer Uhr 🕒, die **gemessene** Zeit aus „In Arbeit“ mit einer Stoppuhr ⏱. Über der Liste eines Tages steht neben der noch geplanten Zeit, wie viel du an diesem Tag **schon geschafft** hast (✓ … geschafft): alle an diesem Tag gemessene Zeit – auch an allgemeinen Aufgaben oder Aufgaben anderer Tage, die laufende zählt live mit – plus die geschätzte Dauer abgehakter Aufgaben, an denen nie Zeit gemessen wurde. Der Tooltip zeigt, wie viel davon gemessen und wie viel geschätzt ist. Erneutes Klicken auf einen gewählten Aufwand entfernt ihn.
+- **Welcher Tag?** Gemessene Zeit zählt an dem Tag, an dem sie gelaufen ist – eine Sitzung über Mitternacht wird aufgeteilt. Von Hand nachgetragene Zeit zählt am Tag der Aufgabe (nie in der Zukunft; bei allgemeinen Aufgaben am Tag des Nachtragens). Korrigierst du die Zeit nach unten, wird zuerst am Tag der Aufgabe, dann an den jüngsten Tagen abgezogen. Diese Regeln gelten überall – auch für Arbeitszeit, Wochenvergleich und Erkenntnisse in der Statistik.
 - **Sortieren:** Rechts über der Liste – *Manuell*, *Kürzeste/Längste zuerst*, *Leichteste/Schwerste zuerst*, *Nach Kategorie*. Aufgaben ohne Angabe stehen am Ende. Die Einstellung gilt für alle Listen. Ziehen geht auch bei einer automatischen Sortierung: Dann wird die gerade angezeigte Reihenfolge in allen Listen zu deiner eigenen, nur die gezogene Aufgabe wandert an ihren neuen Platz, und die Sortierung steht danach auf „Manuell“.
 - **Reihenfolge:** Aufgabe mit der Maus nach oben/unten ziehen.
-- **Menü `…`** (erscheint beim Darüberfahren): Starten/Pausieren, Verschieben, Überspringen, Löschen. Die Kategorie wählst du in der aufgeklappten Aufgabe.
+- **Menü:** **Rechtsklick** auf eine Aufgabe (oder `…`, erscheint beim Darüberfahren): *Auf heute / Auf morgen*, **Auch morgen**, *Woanders hin …*, *Überspringen*, *Löschen* – bei einer Aufgabe in Arbeit zusätzlich *Nicht mehr in Arbeit*. Starten und Pausieren gehen direkt in der Zeile (▶ / ⏸).
 - **Löschen:** über das Menü. Unten erscheint **Rückgängig** – damit lässt sich jede gelöschte Aufgabe zurückholen.
-- **Mehrere auf einmal:** **⌘-Klick** auf Aufgaben wählt sie einzeln aus, **⇧-Klick** alles zwischen der zuletzt angeklickten und dieser (innerhalb einer Liste). Unten erscheint eine Leiste mit *Abhaken*, *Verschieben* (bei allgemeinen Aufgaben *Einplanen*), *Überspringen* und *Löschen* – jeweils mit **Rückgängig**. **Esc**, ✕ oder ein Klick daneben hebt die Auswahl auf. Daily Aufgaben bleiben beim Verschieben an ihrem Tag.
+- **Mehrere auf einmal:** **⌘-Klick** auf Aufgaben wählt sie einzeln aus, **⇧-Klick** alles zwischen der zuletzt angeklickten und dieser (innerhalb einer Liste). Unten erscheint eine Leiste mit *Abhaken*, *Verschieben* (bei allgemeinen Aufgaben *Einplanen*; mit *Auch morgen* und *Woanders hin …*), *Überspringen* und *Löschen* – jeweils mit **Rückgängig**. **Esc**, ✕ oder ein Klick daneben hebt die Auswahl auf. Daily Aufgaben bleiben beim Verschieben an ihrem Tag.
 - **Mehr als sonst?** Ist für heute deutlich mehr Zeit geplant, als du an diesem Wochentag typischerweise erledigst (laut deinen Schätzungen der letzten Wochen), steht über der Liste dezent *mehr als sonst (meist ≈ 3 h)*.
 
 ### In Arbeit & Zeitmessung
@@ -71,7 +72,7 @@ Markiere, woran du gerade arbeitest – das trennt das Jetzt vom Rest und misst 
 
 Für Aufgaben, die du an einem Tag nicht geschafft hast und auch nicht mehr machen willst, die du aber nicht einfach löschen möchtest:
 
-- **Menü `…` → Überspringen.** Die Aufgabe wandert in den einklappbaren Bereich **Übersprungen** unter „Erledigt“ und ist nicht mehr offen. Sie bleibt an ihrem Tag erhalten.
+- **Menü `…` → Überspringen.** Die Aufgabe wandert in den einklappbaren Bereich **Nicht gemacht** unter „Erledigt“ und ist nicht mehr offen. Sie bleibt an ihrem Tag erhalten.
 - **Grund (freiwillig):** Direkt danach erscheint unten eine Meldung mit *Keine Zeit · Nicht mehr nötig · Keine Lust · Anderes*. Du kannst sie einfach ignorieren. Später änderst du den Grund in der aufgeklappten Aufgabe oder über `…` → *Grund …*.
 - **Rückgängig** in der Meldung, später über `…` → *Wieder öffnen*. Hakst du eine übersprungene Aufgabe doch noch ab, gilt sie als erledigt. Verschiebst du sie auf einen anderen Tag, ist sie dort wieder offen.
 - **Geht bei:** Aufgaben von heute und früheren Tagen, auch bei Daily Aufgaben von heute (z. B. „Sport heute bewusst ausgelassen“).
@@ -83,10 +84,10 @@ Für Aufgaben, die du an einem Tag nicht geschafft hast und auch nicht mehr mach
 
 Was du dir für einen Tag vorgenommen hast und dann auf später schiebst, hast du an diesem Tag nicht gemacht – auch das zählt ehrlich mit:
 
-- Verschiebst du eine offene Aufgabe **von heute oder einem vergangenen Tag** weg (auf einen anderen Tag, mit *Auf heute* aus „Offen von früheren Tagen“ oder mit *Später erledigen* in die allgemeinen Aufgaben), bleibt am ursprünglichen Tag ein Eintrag im Bereich **Übersprungen**, z. B. „Einkaufen – Verschoben auf morgen“. Ein Klick darauf springt dorthin, wo die Aufgabe jetzt steht; ist sie dort erledigt, steht „dort erledigt“ dabei.
+- Verschiebst du eine offene Aufgabe **von heute oder einem vergangenen Tag** weg (auf einen anderen Tag, mit *Auf heute* aus „Offen von früheren Tagen“ oder über *Woanders hin … → Allgemein* in die allgemeinen Aufgaben), bleibt am ursprünglichen Tag ein Eintrag im Bereich **Nicht gemacht**, z. B. „Einkaufen – Verschoben auf morgen“. Ein Klick darauf springt dorthin, wo die Aufgabe jetzt steht; ist sie dort erledigt, steht „dort erledigt“ dabei.
 - Am ursprünglichen Tag zählt sie als **nicht geschafft**, am neuen Tag ganz normal – erledigst du sie dort, zählt sie dort als erledigt.
 - **Umplanen in der Zukunft** (z. B. von nächstem Mittwoch auf Freitag) ist nur Planung und zählt nicht.
-- **Rückgängig machen:** direkt über **Rückgängig** in der Meldung – oder jederzeit später mit **Zurückholen** am Eintrag im Bereich „Übersprungen“. Die Aufgabe steht dann wieder offen am ursprünglichen Tag, und die Verschiebung zählt nicht mehr. Wurde sie danach noch weiterverschoben (z. B. Mo → Di → Do), fallen auch diese späteren Verschiebungen weg. Eine Aufgabe, die du am neuen Tag schon erledigt hast, bleibt dort (kein Zurückholen).
+- **Rückgängig machen:** direkt über **Rückgängig** in der Meldung – oder jederzeit später mit **Zurückholen** am Eintrag im Bereich „Nicht gemacht“. Die Aufgabe steht dann wieder offen am ursprünglichen Tag, und die Verschiebung zählt nicht mehr. Wurde sie danach noch weiterverschoben (z. B. Mo → Di → Do), fallen auch diese späteren Verschiebungen weg. Eine Aufgabe, die du am neuen Tag schon erledigt hast, bleibt dort (kein Zurückholen).
 - Auch Zurückschieben auf den ursprünglichen Tag entfernt den Eintrag. Wird eine Aufgabe mehrmals verschoben, zählt sie an jedem dieser Tage einzeln. Löschst du eine Aufgabe, verschwinden auch ihre Verschiebe-Einträge.
 - Der Fortschrittsring zeigt Verschobenes grau („1 verschoben“), genau wie Übersprungenes.
 - Verschiebungen vor Version 1.1 wurden nicht gespeichert und zählen daher nicht rückwirkend.
@@ -99,16 +100,22 @@ Was du dir für einen Tag vorgenommen hast und dann auf später schiebst, hast d
 - Tage mit Notiz sind in der Tagesleiste der Wochenübersicht mit einem kleinen Notiz-Symbol markiert.
 - Der Notiztext wird **nie ausgewertet**. Für Statistik und Erkenntnisse zählt nur die Stimmung (1–5).
 
-### Verschieben vs. Kopieren
+### Woanders hin: verschieben oder kopieren
 
-- **Verschieben** (Tagesaufgaben): Aufgabe in der Wochenübersicht auf einen Tag in der Leiste **ziehen** – oder Menü `…` → *Auf morgen* / *Anderer Tag …*. Die Aufgabe verschwindet am alten Tag und erscheint vollständig (Unteraufgaben, Notizen, Kategorie, Status) am neuen Tag. *Später erledigen* verschiebt sie in die allgemeinen Aufgaben.
-- **Einplanen = Kopieren** (allgemeine Aufgaben): Aufgabe auf einen Tag in der Leiste ziehen – oder Menü `…` → *Für heute / Für morgen / Anderer Tag …*. Am Tag entsteht eine **unabhängige Kopie**; das Original bleibt in „Allgemein“ und zeigt „eingeplant: Fr 20.11.“.
+Es gibt nur zwei Fragen: **Wohin?** (ein Tag oder *Allgemein*) und **Bleibt sie auch hier?**
+
+- **Auf morgen** verschiebt eine Tagesaufgabe; **Auch morgen** legt eine Kopie auf morgen – die Aufgabe bleibt heute ganz normal offen (z. B. etwas, das du heute und morgen machst).
+- **Woanders hin …** öffnet die Ziel-Auswahl: *Heute*, *Morgen*, ein Tag im Kalender oder **Allgemein** (ohne Tag). Das Häkchen **Auch hier behalten** entscheidet: aus = verschieben, an = kopieren. Bei Tagesaufgaben ist es aus, bei allgemeinen Aufgaben an („In Allgemein behalten“) – so wird eine allgemeine Aufgabe eingeplant und bleibt in Allgemein. Nimmst du das Häkchen weg, wandert sie ganz auf den Tag.
+- **Ziehen:** In der Wochenübersicht eine Aufgabe auf einen Tag oder auf das Feld **Allgemein** (📥, hinter den Tagen) ziehen = verschieben. **Mit gedrückter ⌥-Taste** wird – wie im Finder – kopiert; die gezogene Aufgabe zeigt dann „+ Kopie“. In *Allgemein* legt Ziehen auf einen Tag immer eine Kopie an (einplanen).
+- **Eine Kopie** ist eine neue, offene Aufgabe mit Titel, Notizen, Kategorie, Aufwand und Unteraufgaben (alle unerledigt) – ohne gemessene Zeit. Das Original zeigt „eingeplant: Fr 20.11.“.
+- **Verschieben** nimmt alles mit (Unteraufgaben, Notizen, Status, Zeit). Von einem schon begonnenen Tag weg zählt es dort als nicht geschafft (siehe oben) – Kopieren dagegen nicht.
 
 ### Daily Aufgaben
 
 - Unter **Daily Aufgaben** legst du Routinen an (z. B. „Supplemente nehmen“). Jede wird ab sofort **jeden Tag automatisch als eigene Aufgabe** erstellt – gekennzeichnet mit ↻ *Daily*.
 - Abhaken gilt nur für diesen einen Tag.
 - **Verpasste Daily Aufgaben** (am Tag nicht erledigt) werden beim Tageswechsel entfernt und nie nachgeholt. Erledigte bleiben in der Historie. Hattest du an einer verpassten Daily schon Zeit gemessen, bleibt diese Zeit in der Statistik erhalten.
+- **Vorlage ändern:** Klick auf das Etikett **↻ Daily** an einer Daily Aufgabe öffnet direkt ihre Vorlage.
 - **Löschen:** Eine gelöschte Daily Aufgabe wird nicht mehr erstellt, ihr Verlauf (Quote, Serien) bleibt aber in der Statistik – dort mit „gelöscht“ markiert.
 - Schalter = pausieren/aktivieren. Änderungen an einer Vorlage gelten ab morgen; die heutige Aufgabe bleibt, wie sie ist.
 - In zukünftigen Tagen der Wochenübersicht siehst du die Daily Aufgaben als gestrichelte Vorschau.
@@ -127,6 +134,9 @@ Normale Aufgaben bleiben an ihrem Tag. In **Heute** erscheint oben dezent „Off
 | Enter | Aufgabe anlegen · Aufgabe auf-/zuklappen |
 | Esc | Eingabe, Vorschläge oder Menü schließen · Auswahl aufheben |
 | ⌘-Klick / ⇧-Klick | Aufgaben auswählen (einzeln / Bereich) |
+| Doppelklick | Namen, Unteraufgabe oder Zeit bearbeiten |
+| Rechtsklick | Menü einer Aufgabe |
+| ⌥ beim Ziehen | Kopieren statt verschieben |
 
 ### Statistik
 
@@ -192,28 +202,62 @@ Es werden keinerlei Daten ins Internet übertragen. Dailo funktioniert vollstän
 
 ## 5. Für Entwickler
 
-Siehe [README → Selbst bauen](../README.md#selbst-bauen). Kurzfassung:
+Siehe auch [README → Selbst bauen](../README.md#selbst-bauen). Kurzfassung:
 
 ```bash
 npm install
-npm run tauri dev                                        # Entwicklungsmodus
+npm run tauri dev                                        # App im Entwicklungsmodus
+npm run dev:web                                          # Browser-Vorschau mit Hot Reload (echtes Backend, Daten in .dailo-dev/)
+npm run dev:web -- --demo                                #   … frisch mit ~4 Monaten Demo-Verlauf
 npm run tauri build -- --target universal-apple-darwin   # .app + .dmg (Apple-Chip + Intel)
-npm run test:rust && npm test                            # Tests
-npm run build && npm run test:e2e                        # UI-Test (WebKit, Screenshots → screenshots/)
+npm run test:rust && npm test                            # Backend- und Frontend-Tests
+npm run build && npm run test:e2e                        # UI-Tests (WebKit, Screenshots → screenshots/)
+npm run build && npm run screenshots                     # README-Screenshots aus Demo-Daten
 ```
 
-Struktur:
+### Aufbau
 
 ```
 src-tauri/src/
   db.rs        Verbindung, Pragmas, Migrationen (PRAGMA user_version)
-  repo.rs      Datenlogik + Tests (Erstellen / Verschieben / Kopieren, Daily-Erzeugung, Statistik)
+  repo.rs      Datenlogik + Tests (Erstellen / Verschieben / Kopieren, Daily-Erzeugung, Zeit, Statistik)
   backup.rs    Automatische Sicherung, Export, Wiederherstellung + Tests
-  commands.rs  Tauri-Befehle
+  commands.rs  Tauri-Befehle (dünne Schicht über repo.rs)
+  models.rs    Datenmodelle der Schnittstelle – daraus entstehen die TypeScript-Typen
+  lib.rs       App-Start und die Liste aller Befehle (invoke_handler)
+  testing.rs   Hilfen für den Test-Server (nur mit Feature „test-server“)
+src-tauri/examples/test_server.rs   das echte Backend über HTTP – für UI-Tests, Screenshots, Browser-Vorschau
 src/
-  lib/         API, Store, Datumslogik, Statistik, Erkenntnisse (insights.ts), Test-Backend (mock.ts)
-  components/  Aufgabenzeile, Listen, Wochenleiste, Diagramme, Menüs, Dialoge
+  lib/generated/  aus Rust erzeugte Typen (nicht von Hand ändern)
+  lib/         API, Store, Datumslogik, Statistik, Analysen, Erkenntnisse (insights.ts)
+  components/  Aufgabenzeile, Listen, Wochenleiste, Ziel-Auswahl, Diagramme, Menüs, Dialoge
   views/       Heute, Woche, Allgemein, Daily, Statistik, Einstellungen
+scripts/
+  e2e.mjs, readme-screenshots.mjs, dev-web.mjs   UI-Tests, Screenshots, Browser-Vorschau
+  test-backend.mjs   startet den Test-Server, Demo-Daten, Hilfen für die Uhr
 ```
 
-Neue Datenbankversion: in `db.rs` `SCHEMA_VERSION` erhöhen und einen `if version < N { … }`-Block ergänzen – bestehende Daten werden nur ergänzt, nie verworfen; vorher wird automatisch gesichert.
+### Eine Logik, keine Kopien
+
+- **Backend nur einmal:** Die UI-Tests, die Screenshots und die Browser-Vorschau laufen gegen das **echte Rust-Backend**. Der Test-Server (`examples/test_server.rs`) ruft über Tauris Test-Laufzeit genau dieselbe Befehlsliste auf wie die App (`invoke_handler()` in `lib.rs`), nur ohne Fenster und mit einer eigenen Datenbank. Er wird nur mit dem Feature `test-server` gebaut – in der fertigen App ist nichts davon enthalten. Im Browser spricht `src/lib/api.ts` per HTTP mit ihm, in der App per `invoke`.
+- **Typen nur einmal:** Die Datenmodelle stehen in `models.rs`. `npm run test:rust` erzeugt daraus die TypeScript-Typen in `src/lib/generated/` (ts-rs); `src/lib/types.ts` exportiert sie nur weiter. Ändert sich ein Modell: Tests laufen lassen und die erzeugten Dateien mit einchecken – die CI prüft, dass sie aktuell sind.
+- **Eine Uhr:** Alle Zeitstempel und „heute“ kommen von `utc_now()` / `local_today()` in `repo.rs`. Für UI-Tests mit festen Daten verschiebt der Test-Server diese Uhr um ganze Tage (`/__today`) und die Tests verschieben `Date` im Browser um genauso viel (`shiftBrowserClock`) – Timer und Animationen laufen dabei normal.
+
+### Test-Server direkt verwenden
+
+```bash
+cargo run --manifest-path src-tauri/Cargo.toml --example test_server --features test-server -- --port 4188 --dir /tmp/dailo-test --today 2026-11-18
+curl -X POST http://127.0.0.1:4188/invoke/list_day -d '{"date":"2026-11-18"}'
+```
+
+Endpunkte (alle POST): `/invoke/<befehl>` mit den Argumenten als JSON (wie `invoke` in der App), `/__reset` (frische Datenbank), `/__today` (festes Datum, leer = echtes), `/__exec` (SQL, z. B. Demo-Daten). Beim ersten Start wird der Server kompiliert, das dauert ein paar Minuten. (Port 4190 ist im Browser gesperrt, daher 4188.)
+
+### Neue Datenbankversion
+
+In `db.rs` `SCHEMA_VERSION` erhöhen und einen `if version < N { … }`-Block ergänzen. Bestehende Daten werden nur ergänzt, nie verworfen; vor jedem Update wird automatisch gesichert. Einen Test für die Migration ergänzen (siehe `backup.rs`, Migration ab Version 1).
+
+### Neuer Befehl
+
+1. Funktion in `repo.rs` (+ Test), dünner Befehl in `commands.rs`, in `invoke_handler()` in `lib.rs` eintragen.
+2. Aufruf in `src/lib/api.ts` – `src/lib/contract.test.ts` prüft Name und Parameter gegen Rust.
+3. Neue Datenmodelle in `models.rs` mit `#[cfg_attr(test, derive(TS), ts(export))]` versehen und in `types.ts` weiterexportieren.

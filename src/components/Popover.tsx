@@ -9,22 +9,26 @@ interface Props {
   children: ReactNode;
   align?: "start" | "end";
   width?: number;
+  /** statt am Element an dieser Stelle öffnen (Rechtsklick) */
+  point?: { x: number; y: number } | null;
 }
 
 /** Schwebendes Panel, verankert an einem Element. Schließt bei Klick außerhalb und Esc. */
-export function Popover({ open, onClose, anchor, children, align = "end", width = 232 }: Props) {
+export function Popover({ open, onClose, anchor, children, align = "end", width = 232, point = null }: Props) {
   const panel = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number; up: boolean } | null>(null);
 
   useLayoutEffect(() => {
-    if (!open || !anchor.current) return;
+    if (!open || (!point && !anchor.current)) return;
     const place = () => {
-      const r = anchor.current!.getBoundingClientRect();
+      const r = point ? new DOMRect(point.x, point.y, 0, 0) : anchor.current!.getBoundingClientRect();
       const h = panel.current?.offsetHeight ?? 260;
       const up = r.bottom + h + 12 > window.innerHeight && r.top - h - 12 > 0;
-      let left = align === "end" ? r.right - width : r.left;
+      let left = point ? r.left : align === "end" ? r.right - width : r.left;
       left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
-      setPos({ top: up ? r.top - h - 6 : r.bottom + 6, left, up });
+      // nie über den Fensterrand hinaus (z. B. Rechtsklick weit unten, kleines Fenster)
+      const top = Math.max(8, Math.min(up ? r.top - h - 6 : r.bottom + 6, window.innerHeight - h - 8));
+      setPos({ top, left, up });
     };
     place();
     const id = requestAnimationFrame(place); // nach dem ersten Rendern mit echter Höhe
@@ -33,7 +37,7 @@ export function Popover({ open, onClose, anchor, children, align = "end", width 
       cancelAnimationFrame(id);
       window.removeEventListener("resize", place);
     };
-  }, [open, anchor, align, width, children]);
+  }, [open, anchor, align, width, children, point]);
 
   useEffect(() => {
     if (!open) return;
@@ -68,12 +72,12 @@ export function Popover({ open, onClose, anchor, children, align = "end", width 
           transition={{ duration: 0.14, ease: "easeOut" }}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
-          className="fixed z-50 rounded-xl border border-line-strong bg-surface p-1.5 shadow-pop"
+          className="fixed z-50 max-h-[calc(100vh-16px)] overflow-y-auto rounded-xl border border-line-strong bg-surface p-1.5 shadow-pop"
           style={{
             top: pos?.top ?? -9999,
             left: pos?.left ?? -9999,
             width,
-            transformOrigin: align === "end" ? "top right" : "top left",
+            transformOrigin: align === "end" && !point ? "top right" : "top left",
           }}
         >
           {children}
@@ -91,14 +95,16 @@ interface ItemProps {
   danger?: boolean;
   hint?: string;
   trailing?: ReactNode;
+  disabled?: boolean;
 }
 
-export function MenuItem({ icon, children, onClick, danger, hint, trailing }: ItemProps) {
+export function MenuItem({ icon, children, onClick, danger, hint, trailing, disabled }: ItemProps) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors hover:bg-surface-2 ${
+      disabled={disabled}
+      className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors hover:bg-surface-2 disabled:pointer-events-none disabled:opacity-40 ${
         danger ? "text-danger" : "text-ink"
       }`}
     >

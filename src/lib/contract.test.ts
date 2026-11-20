@@ -13,7 +13,8 @@ const camel = (s: string) => s.replace(/_([a-z])/g, (_, c: string) => c.toUpperC
 function rustCommands() {
   const src = read("src-tauri/src/commands.rs");
   const out = new Map<string, string[]>();
-  const re = /#\[tauri::command\]\s*pub fn (\w+)\s*\(([\s\S]*?)\)\s*->/g;
+  // auch generische Befehle wie `app_init<R: Runtime>(…)`
+  const re = /#\[tauri::command\]\s*pub fn (\w+)\s*(?:<[^>]*>)?\s*\(([\s\S]*?)\)\s*->/g;
   for (const m of src.matchAll(re)) {
     const params = m[2]
       .split(",")
@@ -59,8 +60,10 @@ describe("Schnittstelle Oberfläche ↔ Rust", () => {
     for (const cmd of rust.keys()) expect(lib, `nicht registriert: ${cmd}`).toContain(`commands::${cmd},`);
   });
 
-  it("das Test-Backend kennt jeden Befehl", () => {
-    const mock = read("src/lib/mock.ts");
-    for (const cmd of ui.keys()) expect(mock, `Mock fehlt: ${cmd}`).toMatch(new RegExp(`\\b${cmd}:`));
+  it("App und Test-Server verwenden dieselbe Befehlsliste", () => {
+    const lib = read("src-tauri/src/lib.rs");
+    const server = read("src-tauri/examples/test_server.rs");
+    expect(lib).toMatch(/\.invoke_handler\(invoke_handler\(\)\)/);
+    expect(server).toMatch(/\.invoke_handler\(dailo_lib::invoke_handler\(\)\)/);
   });
 });

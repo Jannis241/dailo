@@ -1,11 +1,11 @@
 import { useDndContext, useDroppable } from "@dnd-kit/core";
-import { CalendarDays, ChevronLeft, ChevronRight, NotebookPen } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Inbox, NotebookPen } from "lucide-react";
 import { motion } from "motion/react";
 import { useRef, useState } from "react";
 import { dayOfMonth, monthShort, range, weekdayShort } from "../lib/dates";
 import type { DaySummary, Task } from "../lib/types";
 import { DatePicker } from "./DatePicker";
-import { DAY_PREFIX } from "./DragBoard";
+import { DAY_PREFIX, GENERAL_TARGET } from "./DragBoard";
 import { Popover } from "./Popover";
 
 interface Props {
@@ -19,10 +19,12 @@ interface Props {
   /** Hinweistext beim Ziehen */
   dropHint?: string;
   compact?: boolean;
+  /** Feld „Allgemein“ hinter den Tagen (Klick öffnet Allgemein, Ablegen legt dort ab) */
+  onOpenGeneral?: () => void;
 }
 
 /** Horizontale Leiste mit 7 Tagen. Jede Zelle nimmt per Drag & Drop Aufgaben an. */
-export function DayStrip({ start, today, selected, summaries, onSelect, onShift, onJump, dropHint, compact }: Props) {
+export function DayStrip({ start, today, selected, summaries, onSelect, onShift, onJump, dropHint, compact, onOpenGeneral }: Props) {
   const days = range(start, 7);
   const [pickOpen, setPickOpen] = useState(false);
   const pickBtn = useRef<HTMLButtonElement>(null);
@@ -53,6 +55,7 @@ export function DayStrip({ start, today, selected, summaries, onSelect, onShift,
           />
         ))}
       </div>
+      {onOpenGeneral && <GeneralCell dragging={dragging} onOpen={onOpenGeneral} compact={compact} />}
       {onShift && (
         <div className="flex flex-col gap-1.5">
           <NavButton label="Nächste 7 Tage" onClick={() => onShift(7)}>
@@ -103,6 +106,34 @@ function NavButton({ label, onClick, children }: { label: string; onClick: () =>
       className="grid w-8 flex-1 place-items-center rounded-lg text-ink-3 transition-colors hover:bg-surface-2 hover:text-ink-2"
     >
       {children}
+    </button>
+  );
+}
+
+/** „Allgemein“ als Ablagefeld: eine Aufgabe hierher ziehen = ohne Tag ablegen (mit ⌥: Kopie). */
+function GeneralCell({ dragging, onOpen, compact }: { dragging?: Task; onOpen: () => void; compact?: boolean }) {
+  const blocked = !!dragging && (dragging.kind === "daily" || dragging.date === null);
+  const { setNodeRef, isOver } = useDroppable({ id: GENERAL_TARGET, disabled: blocked });
+  return (
+    <button
+      ref={setNodeRef}
+      type="button"
+      onClick={onOpen}
+      aria-label="Allgemein"
+      title="Allgemeine Aufgaben – eine Aufgabe hierher ziehen, um sie ohne Tag abzulegen (mit ⌥ als Kopie)"
+      data-testid="general-target"
+      className={`flex w-[58px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl border text-ink-3 transition-[background-color,border-color,transform,box-shadow] duration-150 ${
+        compact ? "h-[62px]" : "h-[74px]"
+      } ${
+        isOver && !blocked
+          ? "scale-[1.03] border-accent bg-accent-soft text-accent-text shadow-[0_0_0_3px_var(--accent-softer)]"
+          : dragging && !blocked
+            ? "border-dashed border-line-strong bg-surface/50 text-ink-2"
+            : "border-transparent hover:bg-surface/70 hover:text-ink-2"
+      }`}
+    >
+      <Inbox size={17} />
+      <span className="text-[10.5px] font-medium uppercase tracking-wide">Allg.</span>
     </button>
   );
 }
