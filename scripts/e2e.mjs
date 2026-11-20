@@ -57,6 +57,27 @@ const wait = (ms) => page.waitForTimeout(ms);
 const main = page.locator("main");
 const row = (title) => main.locator(`[data-task-title="${title}"]`);
 const nav = (label) => page.getByRole("navigation").getByRole("button", { name: label });
+/**
+ * Ist das Element (spätestens nach `ms`) verschwunden? Ausblende-Animationen und
+ * Neuladen brauchen auf langsameren Rechnern (z. B. in der CI) etwas länger.
+ */
+async function gone(locator, ms = 3000) {
+  const end = Date.now() + ms;
+  while ((await locator.count()) > 0) {
+    if (Date.now() > end) return false;
+    await wait(50);
+  }
+  return true;
+}
+/** Ist das Element (spätestens nach `ms`) sichtbar? Gegenstück zu `gone`. */
+async function isShown(locator, ms = 3000) {
+  try {
+    await locator.first().waitFor({ state: "visible", timeout: ms });
+    return true;
+  } catch {
+    return false;
+  }
+}
 /** Position einer Zeile, sobald sie stillsteht (Sortier-/Einblend-Animationen sind fertig). */
 async function settledBox(locator) {
   let prev = await locator.boundingBox();
@@ -97,8 +118,8 @@ try {
   await nav("Heute").click();
   // auf die geladene Liste warten statt auf eine feste Zeit (langsamere Rechner, z. B. in der CI)
   await row("Lesen").waitFor();
-  for (const t of ["Supplemente nehmen", "Sport machen", "Lesen"]) check(await row(t).isVisible(), `Daily-Instanz „${t}“ heute vorhanden`);
-  check(!(await row("Lesen").locator("text=20 Seiten").count()), "Unteraufgabe der Vorlage gilt erst ab morgen (heutige Instanz unverändert)");
+  for (const t of ["Supplemente nehmen", "Sport machen", "Lesen"]) check(await isShown(row(t)), `Daily-Instanz „${t}“ heute vorhanden`);
+  check((await gone(row("Lesen").locator("text=20 Seiten"))), "Unteraufgabe der Vorlage gilt erst ab morgen (heutige Instanz unverändert)");
 
   await page.getByRole("button", { name: "Kategorie für neue Aufgabe" }).click();
   await page.getByRole("dialog").getByText("Schule").click();
@@ -107,7 +128,7 @@ try {
   await page.getByRole("dialog").getByText("Keine Kategorie").click();
   await addTask("Neue Aufgabe für heute", "Einkaufen");
   await addTask("Neue Aufgabe für heute", "Bewerbung schreiben");
-  check(await row("Mathe lernen").getByText("Schule").isVisible(), "Kategorie beim Erstellen gesetzt");
+  check(await isShown(row("Mathe lernen").getByText("Schule")), "Kategorie beim Erstellen gesetzt");
   {
     const o = await main.locator("[data-task-title]").evaluateAll((els) => els.map((e) => e.getAttribute("data-task-title")));
     check(o.join("|") === "Mathe lernen|Einkaufen|Bewerbung schreiben|Supplemente nehmen|Sport machen|Lesen", `Daily Aufgaben stehen unten: ${o.join(", ")}`);
@@ -134,8 +155,8 @@ try {
   await shot("01b-aufwand-light");
   await main.getByRole("button", { name: "Zuklappen", exact: true }).first().click();
   await wait(250);
-  check(await row("Mathe lernen").getByText("45 min").isVisible(), "Dauer wird in der Zeile angezeigt");
-  check(await row("Mathe lernen").getByTitle(/Schwierigkeit 7 von 10/).isVisible(), "Schwierigkeit wird in der Zeile angezeigt");
+  check(await isShown(row("Mathe lernen").getByText("45 min")), "Dauer wird in der Zeile angezeigt");
+  check(await isShown(row("Mathe lernen").getByTitle(/Schwierigkeit 7 von 10/)), "Schwierigkeit wird in der Zeile angezeigt");
   // zweite Aufgabe: kurz und leicht
   await row("Einkaufen").getByText("Einkaufen", { exact: true }).click();
   await wait(250);
@@ -145,8 +166,8 @@ try {
   await wait(200);
   await main.getByRole("button", { name: "Zuklappen", exact: true }).first().click();
   await wait(250);
-  check(await row("Einkaufen").getByText("20 min").isVisible(), "Eigene Dauer gespeichert");
-  check(await main.getByText("≈ 1 h 5 min+").isVisible(), "Geschätzte Gesamtzeit in der Listenzeile");
+  check(await isShown(row("Einkaufen").getByText("20 min")), "Eigene Dauer gespeichert");
+  check(await isShown(main.getByText("≈ 1 h 5 min+")), "Geschätzte Gesamtzeit in der Listenzeile");
   // Sortieren
   const order = async () => main.locator("[data-task-title]").evaluateAll((els) => els.map((e) => e.getAttribute("data-task-title")));
   await main.getByRole("button", { name: /^Sortierung:/ }).click();
@@ -186,19 +207,19 @@ try {
   const expected = [sorted[0], sorted[2], sorted[1], ...sorted.slice(3)];
   check(o.join("|") === expected.join("|"), `Ziehen trotz Sortierung: ${o.join(", ")}`);
   check(o[0] === "Einkaufen", "Sortierte Reihenfolge bleibt erhalten (nicht die alte eigene)");
-  check(await main.getByRole("button", { name: "Sortierung: Manuell" }).isVisible(), "Sortierung springt beim Ziehen auf „Manuell“");
+  check(await isShown(main.getByRole("button", { name: "Sortierung: Manuell" })), "Sortierung springt beim Ziehen auf „Manuell“");
   await page.reload();
   await wait(600);
   o = await order();
   check(o.join("|") === expected.join("|"), "Übernommene Reihenfolge bleibt nach Neustart");
   await wait(300);
-  check(!(await main.getByText("Besonders auf die quadratischen").isVisible()), "Notizen nur im aufgeklappten Zustand sichtbar");
+  check(await gone(main.getByText("Besonders auf die quadratischen")), "Notizen nur im aufgeklappten Zustand sichtbar");
 
   // Abhaken
   await main.getByRole("checkbox", { name: /„Supplemente nehmen“ als erledigt/ }).click();
   await wait(800);
-  check(await main.getByRole("button", { name: /Erledigt/ }).isVisible(), "Erledigt-Bereich erscheint");
-  check(await page.getByText("1 / 6").isVisible(), "Tagesfortschritt 1 / 6");
+  check(await isShown(main.getByRole("button", { name: /Erledigt/ })), "Erledigt-Bereich erscheint");
+  check(await isShown(page.getByText("1 / 6")), "Tagesfortschritt 1 / 6");
   await shot("02-heute-light");
 
   console.log("Verschieben");
@@ -206,29 +227,29 @@ try {
   await row("Einkaufen").getByRole("button", { name: "Aktionen", exact: true }).click();
   await page.getByRole("dialog").getByText("Auf morgen").click();
   await wait(400);
-  check(!(await row("Einkaufen").count()), "„Einkaufen“ ist aus heute verschwunden");
-  check(await page.locator("[aria-live] span", { hasText: "Verschoben auf morgen" }).isVisible(), "Rückmeldung nach dem Verschieben");
+  check((await gone(row("Einkaufen"))), "„Einkaufen“ ist aus heute verschwunden");
+  check(await isShown(page.locator("[aria-live] span", { hasText: "Verschoben auf morgen" })), "Rückmeldung nach dem Verschieben");
   check(
-    await main.getByTestId("section-nicht-gemacht").locator('[data-postponed-title="Einkaufen"]').getByText("Verschoben auf morgen").isVisible(),
+    await isShown(main.getByTestId("section-nicht-gemacht").locator('[data-postponed-title="Einkaufen"]').getByText("Verschoben auf morgen")),
     "Verschobene Aufgabe erscheint heute unter „Nicht gemacht“",
   );
-  check(await main.getByTestId("progress").getByText(/1 verschoben/).isVisible(), "Tagesfortschritt zählt Verschobenes als nicht geschafft");
+  check(await isShown(main.getByTestId("progress").getByText(/1 verschoben/)), "Tagesfortschritt zählt Verschobenes als nicht geschafft");
   // Zurückholen (auch nach Ablauf der Meldung) und das wieder rückgängig machen
   await main.getByTestId("section-nicht-gemacht").getByRole("button", { name: "Zurückholen" }).click();
   await wait(400);
-  check(await row("Einkaufen").isVisible(), "„Zurückholen“ bringt die Aufgabe als offen zurück");
-  check(!(await main.getByTestId("section-nicht-gemacht").count()), "… und sie zählt nicht mehr als verschoben");
-  check(!(await main.getByTestId("progress").getByText(/verschoben/).count()), "Tagesfortschritt ohne Verschobenes");
+  check(await isShown(row("Einkaufen")), "„Zurückholen“ bringt die Aufgabe als offen zurück");
+  check((await gone(main.getByTestId("section-nicht-gemacht"))), "… und sie zählt nicht mehr als verschoben");
+  check((await gone(main.getByTestId("progress").getByText(/verschoben/))), "Tagesfortschritt ohne Verschobenes");
   await page.locator("[aria-live]").getByRole("button", { name: "Rückgängig" }).last().click();
   await wait(400);
-  check(!(await row("Einkaufen").count()) && (await main.locator('[data-postponed-title="Einkaufen"]').isVisible()), "Rückgängig verschiebt wieder auf morgen");
+  check((await gone(row("Einkaufen"))) && (await isShown(main.locator('[data-postponed-title="Einkaufen"]'))), "Rückgängig verschiebt wieder auf morgen");
   await shot("02b-verschoben-light");
 
   // Daily Aufgaben können nicht verschoben werden: Menü bietet es nicht an
   await row("Sport machen").hover();
   await row("Sport machen").getByRole("button", { name: "Aktionen", exact: true }).click();
-  check(!(await page.getByRole("dialog").getByText("Auf morgen").count()), "Daily Aufgaben haben keine Verschieben-Option");
-  check(!(await page.getByRole("dialog").getByText(/Kategorie/).count()), "Kein „Kategorie“ mehr im …-Menü");
+  check((await gone(page.getByRole("dialog").getByText("Auf morgen"))), "Daily Aufgaben haben keine Verschieben-Option");
+  check((await gone(page.getByRole("dialog").getByText(/Kategorie/))), "Kein „Kategorie“ mehr im …-Menü");
   await page.keyboard.press("Escape");
 
   console.log("Wochenübersicht");
@@ -236,7 +257,7 @@ try {
   await wait(300);
   await main.getByRole("button", { name: /^Do 19\./ }).click();
   await wait(300);
-  check(await row("Einkaufen").isVisible(), "„Einkaufen“ erscheint am Donnerstag");
+  check(await isShown(row("Einkaufen")), "„Einkaufen“ erscheint am Donnerstag");
   check((await main.getByTestId("daily-previews").getByTitle(/Daily Aufgabe/).count()) === 3, "Vorschau der 3 Daily Aufgaben für zukünftigen Tag");
   {
     const taskY = (await row("Einkaufen").boundingBox()).y;
@@ -244,7 +265,7 @@ try {
     check(taskY < previewY, "Tagesspezifische Aufgaben stehen über der Daily-Vorschau");
   }
   // Notiz für einen zukünftigen Tag (Erinnerung) – ohne Stimmung
-  check(!(await main.getByRole("radiogroup", { name: "Stimmung" }).count()), "Keine Stimmung für zukünftige Tage");
+  check((await gone(main.getByRole("radiogroup", { name: "Stimmung" }))), "Keine Stimmung für zukünftige Tage");
   await main.getByTestId("day-note").locator("textarea").fill("Zahnarzt um 10 Uhr – Versichertenkarte mitnehmen");
   await main.getByTestId("day-note").locator("textarea").blur();
   await wait(400);
@@ -265,16 +286,16 @@ try {
   await shot("04-drag-light");
   await page.mouse.up();
   await wait(400);
-  check(!(await row("Zahnarzt anrufen").count()), "Drag & Drop: vom Donnerstag entfernt");
+  check((await gone(row("Zahnarzt anrufen"))), "Drag & Drop: vom Donnerstag entfernt");
   await target.click();
   await wait(300);
-  check(await row("Zahnarzt anrufen").isVisible(), "Drag & Drop: am Samstag vorhanden");
+  check(await isShown(row("Zahnarzt anrufen")), "Drag & Drop: am Samstag vorhanden");
 
   // Tastatur ← →
   await page.locator("body").click({ position: { x: 600, y: 700 } });
   await page.keyboard.press("ArrowLeft");
   await wait(250);
-  check(await main.getByRole("heading", { name: /Freitag, 20\. November/ }).isVisible(), "Pfeiltaste wechselt den Tag");
+  check(await isShown(main.getByRole("heading", { name: /Freitag, 20\. November/ })), "Pfeiltaste wechselt den Tag");
 
   // Werte einer früheren gleichnamigen Aufgabe übernehmen
   {
@@ -282,32 +303,32 @@ try {
     const list = main.getByTestId("task-suggestions");
     await input.fill("xyz");
     await wait(150);
-    check(!(await list.count()), "Keine Vorschläge ohne passende frühere Aufgabe");
+    check((await gone(list)), "Keine Vorschläge ohne passende frühere Aufgabe");
     await input.fill("mathe");
     await wait(200);
     const option = list.locator('[data-preset-title="Mathe lernen"]');
-    check(await option.isVisible(), "Frühere Aufgabe „Mathe lernen“ wird beim Tippen vorgeschlagen");
-    check(await option.getByText("45 min").isVisible(), "Vorschlag zeigt die frühere Dauer");
+    check(await isShown(option), "Frühere Aufgabe „Mathe lernen“ wird beim Tippen vorgeschlagen");
+    check(await isShown(option.getByText("45 min")), "Vorschlag zeigt die frühere Dauer");
     await shot("03b-vorschlag-light");
     await input.press("Escape");
     await wait(150);
-    check(!(await list.count()) && (await input.inputValue()) === "mathe", "Esc schließt nur die Vorschläge");
+    check((await gone(list)) && (await input.inputValue()) === "mathe", "Esc schließt nur die Vorschläge");
     await input.fill("Mathe");
     await wait(150);
     await input.press("ArrowDown");
     await input.press("Enter");
     await wait(300);
     const copy = row("Mathe lernen");
-    check(await copy.isVisible(), "Übernommener Vorschlag legt „Mathe lernen“ an");
-    check(await copy.getByText("45 min").isVisible(), "Dauer übernommen");
-    check(await copy.getByTitle(/Schwierigkeit 7 von 10/).isVisible(), "Schwierigkeit übernommen");
-    check(await copy.getByText("Schule").isVisible(), "Kategorie übernommen");
-    check((await input.inputValue()) === "" && !(await list.count()), "Eingabe danach leer, Vorschläge zu");
+    check(await isShown(copy), "Übernommener Vorschlag legt „Mathe lernen“ an");
+    check(await isShown(copy.getByText("45 min")), "Dauer übernommen");
+    check(await isShown(copy.getByTitle(/Schwierigkeit 7 von 10/)), "Schwierigkeit übernommen");
+    check(await isShown(copy.getByText("Schule")), "Kategorie übernommen");
+    check((await input.inputValue()) === "" && (await gone(list)), "Eingabe danach leer, Vorschläge zu");
     await input.fill("Mathe lernen");
     await input.press("Enter");
     await wait(300);
     const plain = main.locator('[data-task-title="Mathe lernen"]');
-    check((await plain.count()) === 2 && !(await plain.nth(1).getByText("45 min").count()), "Enter ohne Auswahl legt die Aufgabe ohne Werte an");
+    check((await plain.count()) === 2 && (await gone(plain.nth(1).getByText("45 min"))), "Enter ohne Auswahl legt die Aufgabe ohne Werte an");
     // aufräumen, damit spätere Prüfungen unverändert bleiben
     for (let i = 0; i < 2; i++) {
       await main.locator('[data-task-title="Mathe lernen"]').first().hover();
@@ -315,7 +336,7 @@ try {
       await page.getByRole("button", { name: "Löschen" }).click();
       await wait(300);
     }
-    check(!(await main.locator('[data-task-title="Mathe lernen"]').count()), "Testaufgaben wieder gelöscht");
+    check((await gone(main.locator('[data-task-title="Mathe lernen"]'))), "Testaufgaben wieder gelöscht");
   }
 
   console.log("Allgemeine Aufgaben");
@@ -334,8 +355,8 @@ try {
   check((await page.getByRole("dialog").getByRole("checkbox", { name: /In Allgemein behalten/ }).getAttribute("aria-checked")) === "true", "Allgemeine Aufgabe: „In Allgemein behalten“ ist vorgewählt");
   await page.getByRole("dialog").getByRole("button", { name: "20", exact: true }).click();
   await wait(400);
-  check(await row("Fahrrad reparieren").isVisible(), "Original bleibt nach dem Kopieren erhalten");
-  check(await row("Fahrrad reparieren").getByText(/eingeplant: Fr 20\.11\./).isVisible(), "Hinweis „eingeplant“ am Original");
+  check(await isShown(row("Fahrrad reparieren")), "Original bleibt nach dem Kopieren erhalten");
+  check(await isShown(row("Fahrrad reparieren").getByText(/eingeplant: Fr 20\.11\./)), "Hinweis „eingeplant“ am Original");
 
   // Drag & Drop in die Tagesleiste = Kopie
   const g = row("Neues Buch kaufen");
@@ -349,7 +370,7 @@ try {
   await wait(120);
   await page.mouse.up();
   await wait(400);
-  check(await row("Neues Buch kaufen").isVisible(), "Drag & Drop kopiert (Original bleibt)");
+  check(await isShown(row("Neues Buch kaufen")), "Drag & Drop kopiert (Original bleibt)");
   await shot("06-allgemein-light");
 
   // Kopie unabhängig: am Freitag erledigen
@@ -357,7 +378,7 @@ try {
   await wait(250);
   await main.getByRole("button", { name: /^Fr 20\./ }).click();
   await wait(300);
-  check(await row("Fahrrad reparieren").getByText("0/1").isVisible(), "Kopie enthält Unteraufgaben (unerledigt)");
+  check(await isShown(row("Fahrrad reparieren").getByText("0/1")), "Kopie enthält Unteraufgaben (unerledigt)");
   await main.getByRole("checkbox", { name: /„Fahrrad reparieren“ als erledigt/ }).click();
   await wait(700);
   if (process.env.DEBUG_HANG) {
@@ -367,17 +388,17 @@ try {
   }
   await nav("Allgemein").click();
   await wait(250);
-  check(!(await main.getByRole("button", { name: /Erledigt/ }).count()), "Original bleibt unerledigt, wenn die Kopie erledigt wird");
+  check((await gone(main.getByRole("button", { name: /Erledigt/ }))), "Original bleibt unerledigt, wenn die Kopie erledigt wird");
 
   console.log("Löschen + Rückgängig");
   await row("Dokumente sortieren").hover();
   await row("Dokumente sortieren").getByRole("button", { name: "Aktionen", exact: true }).click();
   await page.getByRole("dialog").getByText("Löschen").click();
   await wait(300);
-  check(!(await row("Dokumente sortieren").count()), "Aufgabe gelöscht");
+  check((await gone(row("Dokumente sortieren"))), "Aufgabe gelöscht");
   await page.getByRole("button", { name: "Rückgängig" }).last().click();
   await wait(300);
-  check(await row("Dokumente sortieren").isVisible(), "Rückgängig stellt die Aufgabe wieder her");
+  check(await isShown(row("Dokumente sortieren")), "Rückgängig stellt die Aufgabe wieder her");
 
   console.log("Kategorien");
   await nav("Einstellungen").click();
@@ -388,14 +409,14 @@ try {
   check(await main.locator('input[value="Uni"]').count() === 1, "Kategorie angelegt");
   await main.getByRole("button", { name: "Kategorie „Schule“ löschen" }).click();
   await wait(300);
-  check(await page.getByText(/1 Aufgabe verwendet diese Kategorie/).isVisible(), "Löschdialog nennt betroffene Aufgaben");
+  check(await isShown(page.getByText(/1 Aufgabe verwendet diese Kategorie/)), "Löschdialog nennt betroffene Aufgaben");
   await page.getByRole("radio", { name: /Zu „Projekte“ verschieben/ }).click();
   await page.getByRole("button", { name: "Kategorie löschen" }).click();
   await wait(300);
   await shot("07-einstellungen-light");
   await nav("Heute").click();
   await wait(250);
-  check(await row("Mathe lernen").getByText("Projekte").isVisible(), "Aufgabe wurde der Ersatzkategorie zugeordnet");
+  check(await isShown(row("Mathe lernen").getByText("Projekte")), "Aufgabe wurde der Ersatzkategorie zugeordnet");
 
   console.log("Dark Mode");
   await nav("Einstellungen").click();
@@ -445,14 +466,14 @@ try {
   await page.getByRole("heading", { name: "19. November" }).waitFor({ timeout: 3000 });
   check(true, "Ansicht springt nach Tageswechsel auf den neuen Tag");
   check((await row("Sport machen").count()) === 1, "Neue Daily-Instanz für den neuen Tag");
-  check(await main.getByText("Offen von früheren Tagen").isVisible(), "Unerledigte Aufgaben von gestern werden angeboten");
+  check(await isShown(main.getByText("Offen von früheren Tagen")), "Unerledigte Aufgaben von gestern werden angeboten");
   await main.getByText("Offen von früheren Tagen").click();
   await wait(300);
   check(!(await main.getByText("Sport machen").count() > 1), "Verpasste Daily Aufgaben werden nicht nachgeholt");
   await shot("15-tageswechsel-dark");
 
   console.log("Tagesnotiz & Stimmung");
-  check(await main.getByTestId("note-reminder").getByText(/Zahnarzt um 10 Uhr/).isVisible(), "Erinnerung an die im Voraus geschriebene Notiz");
+  check(await isShown(main.getByTestId("note-reminder").getByText(/Zahnarzt um 10 Uhr/)), "Erinnerung an die im Voraus geschriebene Notiz");
   await main.getByTestId("note-reminder").click();
   await wait(700);
   check(await main.getByTestId("day-note").locator("textarea").evaluate((el) => el === document.activeElement), "Klick auf die Erinnerung springt zur Notiz");
@@ -485,7 +506,7 @@ try {
   await overdueRows.first().getByRole("button", { name: "Aktionen" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Überspringen", exact: true }).click();
   await wait(350);
-  check(await page.getByText(`„${skipTitle}“ übersprungen`).isVisible(), `Rückmeldung nach dem Überspringen von „${skipTitle}“`);
+  check(await isShown(page.getByText(`„${skipTitle}“ übersprungen`)), `Rückmeldung nach dem Überspringen von „${skipTitle}“`);
   await shot("15a-uebersprungen-toast-dark");
   await page.getByRole("group", { name: "Grund (freiwillig)" }).getByRole("button", { name: "Keine Zeit" }).click();
   await wait(350);
@@ -493,7 +514,7 @@ try {
   if (nOverdue > 1) {
     await overdueBox.getByRole("button", { name: /Alle überspringen/ }).click();
     await wait(350);
-    check(!(await main.getByText("Offen von früheren Tagen").count()), "„Alle überspringen“ räumt den Rückstau auf");
+    check((await gone(main.getByText("Offen von früheren Tagen"))), "„Alle überspringen“ räumt den Rückstau auf");
     await page.getByRole("button", { name: "Rückgängig" }).click();
     await wait(400);
     check((await overdueRows.count()) === nOverdue - 1, "Rückgängig holt die übersprungenen Aufgaben zurück");
@@ -505,13 +526,13 @@ try {
   };
   const countBefore = await todayCount();
   await row("Sport machen").getByRole("button", { name: "Aktionen" }).click();
-  check(!(await page.getByRole("dialog").getByText("Auf morgen").count()), "Daily: Überspringen ja, Verschieben nein");
+  check((await gone(page.getByRole("dialog").getByText("Auf morgen"))), "Daily: Überspringen ja, Verschieben nein");
   await page.getByRole("dialog").getByRole("button", { name: "Überspringen", exact: true }).click();
   await wait(400);
-  check(await main.getByTestId("section-nicht-gemacht").locator('[data-task-title="Sport machen"]').isVisible(), "Bereich „Nicht gemacht“ unter der Liste");
+  check(await isShown(main.getByTestId("section-nicht-gemacht").locator('[data-task-title="Sport machen"]')), "Bereich „Nicht gemacht“ unter der Liste");
   check((await todayCount()) === countBefore - 1, `Zähler bei „Heute“ zählt Übersprungenes nicht mit (${countBefore} → ${await todayCount()})`);
   check((await main.getByRole("checkbox", { name: /„Sport machen“ übersprungen/ }).getAttribute("data-skipped")) === "true", "Eigenes Symbol für übersprungen");
-  check(await main.getByTestId("progress").getByText(/1 übersprungen/).isVisible(), "Tagesfortschritt nennt Übersprungenes");
+  check(await isShown(main.getByTestId("progress").getByText(/1 übersprungen/)), "Tagesfortschritt nennt Übersprungenes");
   await shot("15b-uebersprungen-dark");
   // Grund nachträglich in der aufgeklappten Aufgabe
   await wait(300);
@@ -523,8 +544,8 @@ try {
   // doch gemacht → abhaken macht aus übersprungen erledigt
   await main.getByRole("checkbox", { name: /„Sport machen“ übersprungen/ }).click();
   await wait(800);
-  check(await main.getByTestId("section-erledigt").locator('[data-task-title="Sport machen"]').isVisible(), "Abhaken einer übersprungenen Aufgabe → erledigt");
-  check(!(await main.getByTestId("section-nicht-gemacht").count()), "… und nicht mehr übersprungen");
+  check(await isShown(main.getByTestId("section-erledigt").locator('[data-task-title="Sport machen"]')), "Abhaken einer übersprungenen Aufgabe → erledigt");
+  check((await gone(main.getByTestId("section-nicht-gemacht"))), "… und nicht mehr übersprungen");
   await nav("Wochenübersicht").click();
   await wait(250);
   await main.getByRole("button", { name: "Vorherige 7 Tage" }).click();
@@ -532,13 +553,13 @@ try {
   await main.getByRole("button", { name: /^Mi 18\./ }).click();
   await wait(300);
   check((await row("Supplemente nehmen").count()) === 1, "Erledigte Daily Aufgabe von gestern bleibt");
-  check(!(await row("Lesen").count()), "Unerledigte Daily Aufgabe von gestern wurde entfernt");
+  check((await gone(row("Lesen"))), "Unerledigte Daily Aufgabe von gestern wurde entfernt");
   const skippedRow = main.getByTestId("section-nicht-gemacht").locator(`[data-task-title="${skipTitle}"]`);
-  check(await skippedRow.getByText("Keine Zeit").isVisible(), "Übersprungene Aufgabe bleibt an ihrem Tag – mit Grund");
+  check(await isShown(skippedRow.getByText("Keine Zeit")), "Übersprungene Aufgabe bleibt an ihrem Tag – mit Grund");
   await skippedRow.getByRole("button", { name: "Aktionen" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Wieder öffnen" }).click();
   await wait(400);
-  check(!(await skippedRow.count()) && (await row(skipTitle).count()) === 1, "„Wieder öffnen“ macht sie wieder offen");
+  check((await gone(skippedRow)) && (await row(skipTitle).count()) === 1, "„Wieder öffnen“ macht sie wieder offen");
 
   console.log("In Arbeit & Zeitmessung");
   await nav("Heute").click();
@@ -551,30 +572,30 @@ try {
   };
   await play("Lesen");
   check((await inWork.count()) === 1 && (await inWork.first().getAttribute("data-task-title")) === "Lesen", "Gestartete Aufgabe steht oben unter „In Arbeit“");
-  check(await page.getByTestId("work-indicator").getByText("Lesen").isVisible(), "Hinweis in der Seitenleiste");
+  check(await isShown(page.getByTestId("work-indicator").getByText("Lesen")), "Hinweis in der Seitenleiste");
   await wait(1300);
   const clock1 = await main.getByTestId("work-clock").textContent();
   check(/^0:0[1-9]/.test(clock1), `Zeit läuft (${clock1})`);
   await shot("18a-in-arbeit-dark");
   await main.getByTestId("section-in-arbeit").getByRole("button", { name: "Pausieren" }).click();
   await wait(300);
-  check(await main.getByTestId("section-in-arbeit").getByRole("button", { name: "Weiter" }).isVisible(), "Pause: bleibt oben, Zeit steht");
-  check(await page.getByTestId("work-indicator").getByText("Pausiert").isVisible(), "Seitenleiste zeigt „Pausiert“");
+  check(await isShown(main.getByTestId("section-in-arbeit").getByRole("button", { name: "Weiter" })), "Pause: bleibt oben, Zeit steht");
+  check(await isShown(page.getByTestId("work-indicator").getByText("Pausiert")), "Seitenleiste zeigt „Pausiert“");
   await play("Supplemente nehmen");
   check(
     (await inWork.count()) === 1 && (await inWork.first().getAttribute("data-task-title")) === "Supplemente nehmen",
     "Immer nur eine Aufgabe in Arbeit – die vorige geht zurück in die Liste",
   );
-  check(await row("Lesen").getByTitle("Gearbeitete Zeit").isVisible(), "Bisherige Zeit bleibt an der Aufgabe");
+  check(await isShown(row("Lesen").getByTitle("Gearbeitete Zeit")), "Bisherige Zeit bleibt an der Aufgabe");
   // von Hand korrigieren
   await row("Lesen").getByText("Lesen", { exact: true }).click();
   await wait(300);
-  check(!(await row("Lesen").getByRole("button", { name: /Korrigieren|Nachtragen/ }).count()), "Kein extra Knopf zum Korrigieren");
+  check((await gone(row("Lesen").getByRole("button", { name: /Korrigieren|Nachtragen/ }))), "Kein extra Knopf zum Korrigieren");
   const total = row("Lesen").getByTestId("worked-total");
   const shown = await total.textContent();
   // Doppelklick, unverändert bestätigen → keine Korrektur
   await total.dblclick();
-  check(await main.getByLabel("Gearbeitete Minuten").isVisible(), "Doppelklick auf die Zeit öffnet die Bearbeitung");
+  check(await isShown(main.getByLabel("Gearbeitete Minuten")), "Doppelklick auf die Zeit öffnet die Bearbeitung");
   await main.getByLabel("Gearbeitete Minuten").press("Enter");
   await wait(300);
   check((await total.textContent()) === shown, `Unverändert bestätigt: Zeit bleibt (${shown})`);
@@ -616,24 +637,24 @@ try {
   // Abhaken beendet „In Arbeit“
   await main.getByRole("checkbox", { name: /„Supplemente nehmen“ als erledigt/ }).click();
   await wait(900);
-  check(!(await main.getByTestId("section-in-arbeit").count()), "Abhaken beendet „In Arbeit“");
-  check(!(await page.getByTestId("work-indicator").count()), "… und der Hinweis in der Seitenleiste verschwindet");
+  check((await gone(main.getByTestId("section-in-arbeit"))), "Abhaken beendet „In Arbeit“");
+  check((await gone(page.getByTestId("work-indicator"))), "… und der Hinweis in der Seitenleiste verschwindet");
   // vergessen anzuhalten → Nachfrage beim nächsten Öffnen
   await play("Lesen");
   await backend.backdateWork(5 * 3600);
   await page.reload();
   await page.getByRole("heading", { name: "19. November" }).waitFor();
   await wait(700);
-  check(await page.getByRole("alertdialog").getByText("Läuft die Zeit noch?").isVisible(), "Nachfrage, wenn die Zeit sehr lange läuft");
+  check(await isShown(page.getByRole("alertdialog").getByText("Läuft die Zeit noch?")), "Nachfrage, wenn die Zeit sehr lange läuft");
   await shot("18b-zeit-vergessen-dark");
   await page.getByRole("alertdialog").getByRole("button", { name: "Ende übernehmen" }).click();
   await wait(500);
-  check(!(await page.getByRole("alertdialog").count()), "Ende übernommen – Dialog geschlossen");
-  check(await page.getByTestId("work-indicator").getByText("Pausiert").isVisible(), "Danach pausiert (bleibt in Arbeit)");
+  check((await gone(page.getByRole("alertdialog"))), "Ende übernommen – Dialog geschlossen");
+  check(await isShown(page.getByTestId("work-indicator").getByText("Pausiert")), "Danach pausiert (bleibt in Arbeit)");
   await row("Lesen").first().getByRole("button", { name: "Aktionen" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Nicht mehr in Arbeit" }).click();
   await wait(400);
-  check(!(await main.getByTestId("section-in-arbeit").count()), "„Nicht mehr in Arbeit“ – zurück in die offenen Aufgaben");
+  check((await gone(main.getByTestId("section-in-arbeit"))), "„Nicht mehr in Arbeit“ – zurück in die offenen Aufgaben");
   const lesenTime = await row("Lesen").getByTitle("Gearbeitete Zeit").textContent();
   check(lesenTime.includes("1 h 45 min"), `Zeit = Korrektur + Sitzung bis zum gewählten Ende (${lesenTime})`);
   {
@@ -664,15 +685,15 @@ try {
   const odTitle = await od.getAttribute("data-task-title");
   await od.getByRole("checkbox").click();
   await wait(900);
-  check(await page.locator("[aria-live]").getByText(`„${odTitle}“ heute erledigt`).isVisible(), "Abhaken aus „Offen von früheren Tagen“ zählt heute");
-  check(await main.getByTestId("section-erledigt").locator(`[data-task-title="${odTitle}"]`).isVisible(), "… und steht heute unter „Erledigt“");
+  check(await isShown(page.locator("[aria-live]").getByText(`„${odTitle}“ heute erledigt`)), "Abhaken aus „Offen von früheren Tagen“ zählt heute");
+  check(await isShown(main.getByTestId("section-erledigt").locator(`[data-task-title="${odTitle}"]`)), "… und steht heute unter „Erledigt“");
   // zukünftige Aufgabe starten → Rückfrage, dann auf heute
   await nav("Wochenübersicht").click();
   await wait(300);
   await main.getByRole("button", { name: /^Sa 21\./ }).click();
   await wait(300);
   await play("Zahnarzt anrufen");
-  check(await page.getByRole("alertdialog").getByText("Auf heute holen?").isVisible(), "Zukünftige Aufgabe: Rückfrage vor dem Starten");
+  check(await isShown(page.getByRole("alertdialog").getByText("Auf heute holen?")), "Zukünftige Aufgabe: Rückfrage vor dem Starten");
   await page.getByRole("alertdialog").getByRole("button", { name: "Auf heute & starten" }).click();
   await wait(500);
   await nav("Heute").click();
@@ -693,15 +714,15 @@ try {
     await row("Multi C").getByText("Multi C", { exact: true }).click({ modifiers: ["Shift"] });
     await wait(250);
     check((await sel()) === 3, "⌘-Klick + ⇧-Klick wählt einen Bereich aus");
-    check(await bar.getByText("3 ausgewählt").isVisible(), "Leiste zeigt die Anzahl");
-    check(!(await row("Multi A").getByLabel("Titel").count()), "⌘-Klick klappt die Aufgabe nicht auf");
+    check(await isShown(bar.getByText("3 ausgewählt")), "Leiste zeigt die Anzahl");
+    check((await gone(row("Multi A").getByLabel("Titel"))), "⌘-Klick klappt die Aufgabe nicht auf");
     await shot("18c-mehrfachauswahl-dark");
     await bar.getByRole("button", { name: /Verschieben/ }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Auf morgen" }).click();
     await wait(400);
-    check(!(await row("Multi A").count()) && !(await row("Multi C").count()), "Alle ausgewählten auf morgen verschoben");
-    check(await page.locator("[aria-live]").getByText("3 Aufgaben auf morgen verschoben").isVisible(), "Meldung für alle zusammen");
-    check(!(await bar.count()), "Auswahl ist danach aufgehoben");
+    check((await gone(row("Multi A"))) && (await gone(row("Multi C"))), "Alle ausgewählten auf morgen verschoben");
+    check(await isShown(page.locator("[aria-live]").getByText("3 Aufgaben auf morgen verschoben")), "Meldung für alle zusammen");
+    check((await gone(bar)), "Auswahl ist danach aufgehoben");
     await page.locator("[aria-live]").getByRole("button", { name: "Rückgängig" }).last().click();
     await wait(400);
     check((await row("Multi B").count()) === 1 && (await row("Multi C").count()) === 1, "Rückgängig holt alle zurück");
@@ -709,12 +730,12 @@ try {
     await row("Multi B").getByText("Multi B", { exact: true }).click({ modifiers: ["Meta"] });
     await page.keyboard.press("Escape");
     await wait(200);
-    check((await sel()) === 0 && !(await bar.count()), "Esc hebt die Auswahl auf");
+    check((await sel()) === 0 && (await gone(bar)), "Esc hebt die Auswahl auf");
     await row("Multi A").getByText("Multi A", { exact: true }).click({ modifiers: ["Meta"] });
     await row("Multi B").getByText("Multi B", { exact: true }).click({ modifiers: ["Meta"] });
     await bar.getByRole("button", { name: "Löschen" }).click();
     await wait(400);
-    check(!(await row("Multi A").count()) && !(await row("Multi B").count()), "Löschen entfernt beide");
+    check((await gone(row("Multi A"))) && (await gone(row("Multi B"))), "Löschen entfernt beide");
     await page.locator("[aria-live]").getByRole("button", { name: "Rückgängig" }).last().click();
     await wait(400);
     check((await row("Multi A").count()) === 1, "… und Rückgängig stellt sie wieder her");
@@ -725,7 +746,7 @@ try {
     await row("Multi A").first().getByText("Multi A", { exact: true }).click({ modifiers: ["Meta"] });
     await main.getByRole("heading", { level: 1 }).click();
     await wait(200);
-    check(!(await bar.count()), "Klick daneben hebt die Auswahl auf");
+    check((await gone(bar)), "Klick daneben hebt die Auswahl auf");
   }
 
   console.log("Kategorie fürs Eingabefeld bleibt");
@@ -736,10 +757,10 @@ try {
     await page.getByRole("dialog").getByRole("button", { name: "Sport" }).click();
     await main.getByRole("button", { name: /^Sa 21\./ }).click();
     await wait(300);
-    check(await main.getByRole("button", { name: "Kategorie für neue Aufgabe" }).getByText("Sport").isVisible(), "Kategorie bleibt beim Tageswechsel gewählt");
+    check(await isShown(main.getByRole("button", { name: "Kategorie für neue Aufgabe" }).getByText("Sport")), "Kategorie bleibt beim Tageswechsel gewählt");
     await nav("Allgemein").click();
     await wait(300);
-    check(await main.getByRole("button", { name: "Kategorie für neue Aufgabe" }).getByText("Sport").isVisible(), "… und in anderen Ansichten");
+    check(await isShown(main.getByRole("button", { name: "Kategorie für neue Aufgabe" }).getByText("Sport")), "… und in anderen Ansichten");
     await main.getByRole("button", { name: "Kategorie für neue Aufgabe" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Keine Kategorie" }).click();
   }
@@ -752,20 +773,20 @@ try {
     const expandedOf = async (title) => (await row(title).locator("[aria-expanded]").first().getAttribute("aria-expanded")) === "true";
     await row("Klick-Test").locator("[data-title-text]").click();
     await wait(350);
-    check((await expandedOf("Klick-Test")) && !(await row("Klick-Test").getByLabel("Titel").count()), "Klick auf den Namen klappt auf – ohne zu bearbeiten");
+    check((await expandedOf("Klick-Test")) && (await gone(row("Klick-Test").getByLabel("Titel"))), "Klick auf den Namen klappt auf – ohne zu bearbeiten");
     await row("Klick-Test").locator("[data-title-text]").click();
     await wait(600);
     check(!(await expandedOf("Klick-Test")), "Erneuter Klick auf den Namen klappt wieder zu");
     await row("Klick-Test").locator("[data-title-text]").dblclick();
     await wait(350);
-    check(await row("Klick-Test").getByLabel("Titel").isVisible(), "Doppelklick auf den Namen: umbenennen");
+    check(await isShown(row("Klick-Test").getByLabel("Titel")), "Doppelklick auf den Namen: umbenennen");
     await row("Klick-Test").getByLabel("Titel").fill("Klick-Test 2");
     await row("Klick-Test").getByLabel("Titel").press("Enter");
     await wait(300);
     check((await row("Klick-Test 2").count()) === 1 && (await expandedOf("Klick-Test 2")), "Umbenannt, Aufgabe bleibt offen");
     await row("Klick-Test 2").locator("[data-title-text]").dblclick();
     await wait(500);
-    check((await expandedOf("Klick-Test 2")) && (await row("Klick-Test 2").getByLabel("Titel").isVisible()), "Doppelklick bei offener Aufgabe: bleibt offen und bearbeitet");
+    check((await expandedOf("Klick-Test 2")) && (await isShown(row("Klick-Test 2").getByLabel("Titel"))), "Doppelklick bei offener Aufgabe: bleibt offen und bearbeitet");
     await row("Klick-Test 2").getByLabel("Titel").fill("Falsch");
     await row("Klick-Test 2").getByLabel("Titel").press("Escape");
     await wait(300);
@@ -777,7 +798,7 @@ try {
     const sub = row("Klick-Test 2").locator('[data-subtask-title="Teil 1"]');
     await sub.click();
     await wait(150);
-    check(!(await row("Klick-Test 2").locator('input[value="Teil 1"]').count()), "Einfacher Klick auf eine Unteraufgabe bearbeitet nicht");
+    check((await gone(row("Klick-Test 2").locator('input[value="Teil 1"]'))), "Einfacher Klick auf eine Unteraufgabe bearbeitet nicht");
     await sub.dblclick();
     await wait(150);
     await page.keyboard.press("Meta+a");
@@ -791,14 +812,14 @@ try {
     await row("Klick-Test 2").locator("[data-title-text]").click({ button: "right" });
     await wait(200);
     const menu = page.getByRole("dialog");
-    check(await menu.getByRole("button", { name: "Auch morgen" }).isVisible(), "Rechtsklick öffnet das Menü");
-    check(!(await menu.getByRole("button", { name: /^(Starten|Pausieren|Weiter)$/ }).count()), "Starten/Pausieren nicht mehr im Menü");
+    check(await isShown(menu.getByRole("button", { name: "Auch morgen" })), "Rechtsklick öffnet das Menü");
+    check((await gone(menu.getByRole("button", { name: /^(Starten|Pausieren|Weiter)$/ }))), "Starten/Pausieren nicht mehr im Menü");
     await shot("18e-menue-light");
     await menu.getByRole("button", { name: "Auch morgen" }).click();
     await wait(400);
     check((await row("Klick-Test 2").count()) === 1, "Auch morgen: bleibt heute");
-    check(await row("Klick-Test 2").getByText(/eingeplant: Morgen/).isVisible(), "… und ist morgen eingeplant");
-    check(await page.locator("[aria-live]").getByText("„Klick-Test 2“ auch für morgen eingeplant").isVisible(), "Meldung „auch für morgen eingeplant“");
+    check(await isShown(row("Klick-Test 2").getByText(/eingeplant: Morgen/)), "… und ist morgen eingeplant");
+    check(await isShown(page.locator("[aria-live]").getByText("„Klick-Test 2“ auch für morgen eingeplant")), "Meldung „auch für morgen eingeplant“");
     // Woanders hin → Allgemein, mit „Auch hier behalten“ = Kopie
     await row("Klick-Test 2").locator("[data-title-text]").click({ button: "right" });
     await menu.getByRole("button", { name: "Woanders hin …" }).click();
@@ -813,7 +834,7 @@ try {
     await menu.getByRole("button", { name: "Woanders hin …" }).click();
     await menu.getByRole("button", { name: /^Allgemein/ }).click();
     await wait(400);
-    check(!(await row("Klick-Test 2").count()), "Ohne Häkchen: nach Allgemein verschoben");
+    check((await gone(row("Klick-Test 2"))), "Ohne Häkchen: nach Allgemein verschoben");
     await nav("Allgemein").click();
     await wait(300);
     check((await row("Klick-Test 2").count()) === 2, "In Allgemein: Kopie und verschobene Aufgabe");
@@ -856,7 +877,7 @@ try {
     check(await drag(sat, true), "⌥ beim Ziehen zeigt „+ Kopie“");
     check((await row("Zieh-Test").count()) === 1, "⌥-Ziehen auf einen Tag kopiert (Original bleibt)");
     check(!(await drag(main.getByTestId("general-target"), false)), "Ohne ⌥ kein „+ Kopie“");
-    check(!(await row("Zieh-Test").count()), "Auf „Allgemein“ gezogen: verschoben");
+    check((await gone(row("Zieh-Test"))), "Auf „Allgemein“ gezogen: verschoben");
     await main.getByTestId("general-target").click();
     await wait(300);
     check((await row("Zieh-Test").count()) === 1, "Klick auf „Allgemein“ öffnet Allgemein – dort liegt die Aufgabe");
@@ -884,21 +905,21 @@ try {
     await wait(700);
     if (await page.getByRole("alertdialog").count()) await page.getByRole("alertdialog").getByRole("button", { name: "Stimmt so, weiterlaufen" }).click();
     await wait(300);
-    check(await page.getByTestId("work-indicator").getByText("Lesen").isVisible(), "Daily bleibt über Mitternacht in Arbeit");
+    check(await isShown(page.getByTestId("work-indicator").getByText("Lesen")), "Daily bleibt über Mitternacht in Arbeit");
     await main.getByText("Offen von früheren Tagen").click();
     await wait(300);
     const od = main.locator("section").filter({ hasText: "Offen von früheren Tagen" }).locator('[data-task-title="Lesen"]');
-    check(await od.isVisible(), "… und steht bei „Offen von früheren Tagen“");
-    check(!(await od.getByRole("button", { name: /Auf heute/ }).count()), "… ohne „Auf heute“ (bleibt an ihrem Tag)");
+    check(await isShown(od), "… und steht bei „Offen von früheren Tagen“");
+    check((await gone(od.getByRole("button", { name: /Auf heute/ }))), "… ohne „Auf heute“ (bleibt an ihrem Tag)");
     await od.getByRole("checkbox").click();
     await wait(900);
-    check(await page.locator("[aria-live]").getByText(/„Lesen“ erledigt – zählt für gestern/).isVisible(), "Abhaken zählt für gestern");
+    check(await isShown(page.locator("[aria-live]").getByText(/„Lesen“ erledigt – zählt für gestern/)), "Abhaken zählt für gestern");
     await nav("Wochenübersicht").click();
     await wait(300);
     await page.locator("body").click({ position: { x: 600, y: 700 } });
     await page.keyboard.press("ArrowLeft");
     await wait(400);
-    check(await main.getByTestId("section-erledigt").locator('[data-task-title="Lesen"]').isVisible(), "… und steht am Donnerstag unter „Erledigt“");
+    check(await isShown(main.getByTestId("section-erledigt").locator('[data-task-title="Lesen"]')), "… und steht am Donnerstag unter „Erledigt“");
   }
 
   console.log("„In Arbeit“ per Ziehen beenden");
@@ -907,24 +928,24 @@ try {
     await wait(300);
     await play("Supplemente nehmen");
     const src = main.getByTestId("section-in-arbeit").locator('[data-task-title="Supplemente nehmen"]');
-    check(await src.isVisible(), "Aufgabe steht unter „In Arbeit“");
+    check(await isShown(src), "Aufgabe steht unter „In Arbeit“");
     const sb = await settledBox(src);
     await page.mouse.move(sb.x + 120, sb.y + sb.height / 2);
     await page.mouse.down();
     await page.mouse.move(sb.x + 130, sb.y + sb.height / 2 + 12, { steps: 4 });
     await wait(150);
     const zone = main.getByTestId("release-zone");
-    check(await zone.isVisible(), "Beim Ziehen erscheint die Ablagezone");
+    check(await isShown(zone), "Beim Ziehen erscheint die Ablagezone");
     const zb = await zone.boundingBox();
     await page.mouse.move(zb.x + zb.width / 2, zb.y + zb.height / 2, { steps: 10 });
     await wait(150);
     await shot("18d-in-arbeit-ziehen-light");
     await page.mouse.up();
     await wait(500);
-    check(!(await main.getByTestId("section-in-arbeit").count()), "Losgelassen: nicht mehr in Arbeit");
-    check(!(await page.getByTestId("work-indicator").count()), "… und der Hinweis in der Seitenleiste ist weg");
-    check(await row("Supplemente nehmen").getByTitle("Gearbeitete Zeit").isVisible(), "… die gemessene Zeit bleibt");
-    check(await page.locator("[aria-live]").getByText("„Supplemente nehmen“ ist nicht mehr in Arbeit").isVisible(), "Meldung mit Rückgängig");
+    check((await gone(main.getByTestId("section-in-arbeit"))), "Losgelassen: nicht mehr in Arbeit");
+    check((await gone(page.getByTestId("work-indicator"))), "… und der Hinweis in der Seitenleiste ist weg");
+    check(await isShown(row("Supplemente nehmen").getByTitle("Gearbeitete Zeit")), "… die gemessene Zeit bleibt");
+    check(await isShown(page.locator("[aria-live]").getByText("„Supplemente nehmen“ ist nicht mehr in Arbeit")), "Meldung mit Rückgängig");
     await page.locator("[aria-live]").getByRole("button", { name: "Rückgängig" }).last().click();
     await wait(400);
     check((await main.getByTestId("section-in-arbeit").locator("[data-task-title]").count()) === 1, "Rückgängig: wieder in Arbeit");
@@ -941,7 +962,7 @@ try {
     await page.mouse.up();
     await wait(500);
     const after = await order();
-    check(!(await main.getByTestId("section-in-arbeit").count()) && after.indexOf("Supplemente nehmen") === 1, `Auf eine offene Aufgabe gezogen: steht an dieser Stelle (${after.slice(0, 3).join(", ")})`);
+    check((await gone(main.getByTestId("section-in-arbeit"))) && after.indexOf("Supplemente nehmen") === 1, `Auf eine offene Aufgabe gezogen: steht an dieser Stelle (${after.slice(0, 3).join(", ")})`);
   }
 
   console.log("Schmales Fenster");
@@ -981,10 +1002,10 @@ try {
   await wait(300);
   await shot("23-stats-light-4");
   for (const h of ["Wochenvergleich", "Arbeitszeit", "Wann du arbeitest", "Schätzung vs. Realität", "Liegezeit", "Persönliche Rekorde"])
-    check(await main.getByRole("heading", { name: h }).isVisible(), `Statistik zeigt „${h}“`);
-  check(await main.getByTestId("plan-vs-work").isVisible(), "Statistik: Planung vs. Arbeit");
+    check(await isShown(main.getByRole("heading", { name: h })), `Statistik zeigt „${h}“`);
+  check(await isShown(main.getByTestId("plan-vs-work")), "Statistik: Planung vs. Arbeit");
   // Fakt des Tages
-  check(await main.getByText("Fakt des Tages").isVisible(), "Fakt des Tages wird angezeigt");
+  check(await isShown(main.getByText("Fakt des Tages")), "Fakt des Tages wird angezeigt");
   const factTitle = async () => main.getByTestId("fact-title").first().textContent();
   const f1 = await factTitle();
   await main.getByRole("button", { name: "Neuer Fakt" }).click();
@@ -1018,15 +1039,15 @@ try {
   await shot("20-stats-light");
   for (const h of ["Verlauf", "Aktivitätskalender", "Wochentage", "Tageszeit", "Was auf dich zukommt", "Kategorien", "Übersprungen & verschoben", "Stimmung", "Daily Aufgaben",
     "Rückblick", "Zufluss & Erledigt", "Wiederkehrende Aufgaben", "Wie lange Offenes schon wartet"])
-    check(await main.getByRole("heading", { name: h, exact: true }).isVisible(), `Statistik-Abschnitt „${h}“`);
-  check(await main.getByRole("img", { name: "Stimmung pro Tag im letzten Jahr" }).isVisible(), "Stimmungskalender");
+    check(await isShown(main.getByRole("heading", { name: h, exact: true })), `Statistik-Abschnitt „${h}“`);
+  check(await isShown(main.getByRole("img", { name: "Stimmung pro Tag im letzten Jahr" })), "Stimmungskalender");
   check((await main.getByTestId("recurring-card").locator("[data-recurring-title]").count()) >= 3, "Wiederkehrende Aufgaben werden erkannt");
   await main.getByTestId("review-card").getByRole("radio", { name: "Monat" }).click();
   await wait(200);
-  check(await main.getByTestId("review-card").getByText(/Oktober 2026/).isVisible(), "Rückblick auf den letzten Monat");
+  check(await isShown(main.getByTestId("review-card").getByText(/Oktober 2026/)), "Rückblick auf den letzten Monat");
   await main.getByTestId("categories-card").getByRole("radio", { name: "Verlauf" }).click();
   await wait(200);
-  check(await main.getByRole("img", { name: "Erledigte Aufgaben je Kategorie im Verlauf" }).isVisible(), "Kategorien im Verlauf");
+  check(await isShown(main.getByRole("img", { name: "Erledigte Aufgaben je Kategorie im Verlauf" })), "Kategorien im Verlauf");
   await main.getByTestId("inflow-card").scrollIntoViewIfNeeded();
   await shot("23b-stats-neu-light");
   await main.getByTestId("categories-card").getByRole("radio", { name: "Summe" }).click();
@@ -1036,7 +1057,7 @@ try {
     await main.getByRole("radio", { name: r }).click();
     await wait(300);
   }
-  check(await main.getByText("pro Monat", { exact: true }).isVisible(), "Gesamtzeitraum gruppiert nach Monaten");
+  check(await isShown(main.getByText("pro Monat", { exact: true })), "Gesamtzeitraum gruppiert nach Monaten");
   // Tooltip beim Überfahren einer Säule
   await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 700));
   await main.getByRole("radio", { name: "30 Tage" }).click();
@@ -1044,7 +1065,7 @@ try {
   const bar = main.locator('svg[aria-label^="Erledigte, übersprungene"] rect[role="img"]').nth(20);
   await bar.hover();
   await wait(200);
-  check(await main.getByText(/Quote: \d+ %/).first().isVisible(), "Tooltip mit Quote beim Überfahren");
+  check(await isShown(main.getByText(/Quote: \d+ %/).first()), "Tooltip mit Quote beim Überfahren");
   await shot("24-stats-tooltip");
 
   // Kapazität: deutlich mehr geplant als sonst → dezenter Hinweis in „Heute“
@@ -1056,7 +1077,7 @@ try {
   await main.getByLabel("Eigene Dauer in Minuten").fill("600");
   await main.getByLabel("Eigene Dauer in Minuten").press("Enter");
   await wait(400);
-  check(await main.getByTestId("capacity-hint").isVisible(), "Hinweis „mehr als sonst“ bei deutlich zu viel geplant");
+  check(await isShown(main.getByTestId("capacity-hint")), "Hinweis „mehr als sonst“ bei deutlich zu viel geplant");
   check(/meist ≈/.test(await main.getByTestId("capacity-hint").textContent()), "… mit typischer Tagesmenge");
 
   await nav("Einstellungen").click();
@@ -1074,16 +1095,16 @@ try {
   await wait(300);
   await main.getByRole("radio", { name: "3 Monate" }).click();
   await wait(300);
-  check(await page.getByText(/Einträge.*werden sofort und endgültig gelöscht/).isVisible(), "Aufbewahrung zeigt vorher an, was gelöscht wird");
+  check(await isShown(page.getByText(/Einträge.*werden sofort und endgültig gelöscht/)), "Aufbewahrung zeigt vorher an, was gelöscht wird");
   await page.getByRole("button", { name: "Löschen und übernehmen" }).click();
   await wait(400);
-  check(await page.getByText(/alte Einträge gelöscht/).isVisible(), "Alte Einträge wurden gelöscht");
+  check(await isShown(page.getByText(/alte Einträge gelöscht/)), "Alte Einträge wurden gelöscht");
   await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 1200));
   await wait(200);
   await shot("27-datenschutz-dark");
   await main.getByRole("button", { name: "Alle löschen" }).click();
   await wait(200);
-  check(await page.getByRole("alertdialog").getByText("Alle Sicherungen löschen?").isVisible(), "Sicherheitsabfrage vor dem Löschen aller Sicherungen");
+  check(await isShown(page.getByRole("alertdialog").getByText("Alle Sicherungen löschen?")), "Sicherheitsabfrage vor dem Löschen aller Sicherungen");
   await page.getByRole("alertdialog").getByRole("button", { name: "Abbrechen" }).click();
 
   check(errors.length === 0, `Keine JavaScript-Fehler (${errors.length})`);
