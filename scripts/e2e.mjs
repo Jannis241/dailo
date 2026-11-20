@@ -57,6 +57,17 @@ const wait = (ms) => page.waitForTimeout(ms);
 const main = page.locator("main");
 const row = (title) => main.locator(`[data-task-title="${title}"]`);
 const nav = (label) => page.getByRole("navigation").getByRole("button", { name: label });
+/** Position einer Zeile, sobald sie stillsteht (Sortier-/Einblend-Animationen sind fertig). */
+async function settledBox(locator) {
+  let prev = await locator.boundingBox();
+  for (let i = 0; i < 40; i++) {
+    await wait(50);
+    const box = await locator.boundingBox();
+    if (box && prev && box.x === prev.x && box.y === prev.y && box.height === prev.height) return box;
+    prev = box;
+  }
+  return prev;
+}
 async function addTask(placeholder, title) {
   const input = main.getByPlaceholder(placeholder);
   await input.fill(title);
@@ -160,8 +171,9 @@ try {
   await wait(300);
   const sorted = await order();
   {
-    const sb = await row(sorted[2]).boundingBox();
-    const tb = await row(sorted[1]).boundingBox();
+    // erst messen, wenn die Umsortier-Animation fertig ist (langsamere Rechner, z. B. in der CI)
+    const sb = await settledBox(row(sorted[2]));
+    const tb = await settledBox(row(sorted[1]));
     await page.mouse.move(sb.x + 60, sb.y + sb.height / 2);
     await page.mouse.down();
     await page.mouse.move(sb.x + 60, sb.y + sb.height / 2 - 10, { steps: 4 });
@@ -243,8 +255,8 @@ try {
   // Drag & Drop: „Zahnarzt anrufen“ auf Samstag
   const src = row("Zahnarzt anrufen");
   const target = main.getByRole("button", { name: /^Sa 21\./ });
-  const sb = await src.boundingBox();
-  const tb = await target.boundingBox();
+  const sb = await settledBox(src);
+  const tb = await settledBox(target);
   await page.mouse.move(sb.x + 60, sb.y + sb.height / 2);
   await page.mouse.down();
   await page.mouse.move(sb.x + 80, sb.y + sb.height / 2 - 20, { steps: 5 });
@@ -327,9 +339,9 @@ try {
 
   // Drag & Drop in die Tagesleiste = Kopie
   const g = row("Neues Buch kaufen");
-  const gb = await g.boundingBox();
+  const gb = await settledBox(g);
   const cell = main.getByRole("button", { name: /^Do 19\./ });
-  const cb = await cell.boundingBox();
+  const cb = await settledBox(cell);
   await page.mouse.move(gb.x + 60, gb.y + gb.height / 2);
   await page.mouse.down();
   await page.mouse.move(gb.x + 70, gb.y + 10, { steps: 4 });
@@ -826,8 +838,8 @@ try {
     await wait(300);
     await addTask("Neue Aufgabe für heute", "Zieh-Test");
     const drag = async (target, alt) => {
-      const sb = await row("Zieh-Test").boundingBox();
-      const tb = await target.boundingBox();
+      const sb = await settledBox(row("Zieh-Test"));
+      const tb = await settledBox(target);
       await page.mouse.move(sb.x + 80, sb.y + sb.height / 2);
       await page.mouse.down();
       if (alt) await page.keyboard.down("Alt");
@@ -896,7 +908,7 @@ try {
     await play("Supplemente nehmen");
     const src = main.getByTestId("section-in-arbeit").locator('[data-task-title="Supplemente nehmen"]');
     check(await src.isVisible(), "Aufgabe steht unter „In Arbeit“");
-    const sb = await src.boundingBox();
+    const sb = await settledBox(src);
     await page.mouse.move(sb.x + 120, sb.y + sb.height / 2);
     await page.mouse.down();
     await page.mouse.move(sb.x + 130, sb.y + sb.height / 2 + 12, { steps: 4 });
@@ -919,8 +931,8 @@ try {
     // zwischen die offenen Aufgaben ziehen: landet genau dort
     const order = () => main.locator("[data-task-title]").evaluateAll((els) => els.map((e) => e.getAttribute("data-task-title")));
     const before = (await order()).filter((t) => t !== "Supplemente nehmen");
-    const s2 = await main.getByTestId("section-in-arbeit").locator("[data-task-title]").boundingBox();
-    const target = await row(before[1]).boundingBox();
+    const s2 = await settledBox(main.getByTestId("section-in-arbeit").locator("[data-task-title]"));
+    const target = await settledBox(row(before[1]));
     await page.mouse.move(s2.x + 120, s2.y + s2.height / 2);
     await page.mouse.down();
     await page.mouse.move(s2.x + 130, s2.y + s2.height / 2 + 12, { steps: 4 });
