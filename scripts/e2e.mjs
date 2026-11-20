@@ -84,7 +84,8 @@ try {
 
   console.log("Heute");
   await nav("Heute").click();
-  await wait(250);
+  // auf die geladene Liste warten statt auf eine feste Zeit (langsamere Rechner, z. B. in der CI)
+  await row("Lesen").waitFor();
   for (const t of ["Supplemente nehmen", "Sport machen", "Lesen"]) check(await row(t).isVisible(), `Daily-Instanz „${t}“ heute vorhanden`);
   check(!(await row("Lesen").locator("text=20 Seiten").count()), "Unteraufgabe der Vorlage gilt erst ab morgen (heutige Instanz unverändert)");
 
