@@ -137,6 +137,12 @@ pub fn create_task(
 }
 
 /// Werte früherer Aufgaben je Titel – für Vorschläge beim Anlegen.
+/// Persönlicher Schätzfaktor (ab 8 gemessenen Aufgaben), sonst `null`.
+#[tauri::command]
+pub fn get_estimate_factor(state: State<AppState>) -> AppResult<Option<EstimateFactor>> {
+    state.with(|c| repo::estimate_factor(c))
+}
+
 #[tauri::command]
 pub fn task_presets(state: State<AppState>) -> AppResult<Vec<TaskPreset>> {
     state.with(|c| repo::task_presets(c))
@@ -271,6 +277,12 @@ pub fn restore_postponed(state: State<AppState>, id: i64, from_date: String) -> 
     state.with(|c| repo::restore_postponed(c, id, &from_date))
 }
 
+/// Von wie vielen Tagen die Aufgabe schon weggeschoben wurde.
+#[tauri::command]
+pub fn postpone_count(state: State<AppState>, id: i64) -> AppResult<i64> {
+    state.with(|c| repo::postpone_count(c, id))
+}
+
 /// Aufgaben, die von diesem Tag weg verschoben wurden.
 #[tauri::command]
 pub fn list_postponed(state: State<AppState>, date: String) -> AppResult<Vec<Postponed>> {
@@ -355,6 +367,11 @@ pub fn list_template_history(state: State<AppState>) -> AppResult<Vec<Template>>
 pub fn create_template(state: State<AppState>, title: String, category_id: Option<i64>) -> AppResult<Template> {
     let today = state.prepare_today()?;
     state.with(|c| repo::create_template(c, &title, category_id, &today))
+}
+
+#[tauri::command]
+pub fn set_template_weekdays(state: State<AppState>, id: i64, weekdays: i64) -> AppResult<()> {
+    state.with(|c| repo::set_template_weekdays(c, id, weekdays))
 }
 
 #[tauri::command]

@@ -44,7 +44,16 @@ export function DialogHost() {
   );
 }
 
-export function Modal({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
+export function Modal({
+  open, onClose, children, wide = false, label,
+}: {
+  open: boolean;
+  onClose: () => void;
+  children: ReactNode;
+  /** breitere Karte (z. B. „Tag abschließen“) – dann als normaler Dialog statt Sicherheitsabfrage */
+  wide?: boolean;
+  label?: string;
+}) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -73,9 +82,12 @@ export function Modal({ open, onClose, children }: { open: boolean; onClose: () 
         >
           <motion.div
             ref={box}
-            role="alertdialog"
+            role={wide ? "dialog" : "alertdialog"}
             aria-modal="true"
-            className="w-full max-w-[400px] rounded-2xl border border-line-strong bg-surface p-6 shadow-pop"
+            aria-label={label}
+            className={`w-full rounded-2xl border border-line-strong bg-surface shadow-pop ${
+              wide ? "max-h-[calc(100vh-48px)] max-w-[560px] overflow-y-auto p-5" : "max-w-[400px] p-6"
+            }`}
             initial={{ opacity: 0, scale: 0.96, y: 6 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.97 }}

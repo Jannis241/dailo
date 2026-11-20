@@ -239,7 +239,8 @@ pub fn day_summaries(conn: &Connection, from: &str, to: &str) -> AppResult<Vec<D
     check_date(to)?;
     let mut stmt = conn.prepare_cached(
         "SELECT d.date, COUNT(t.id), COALESCE(SUM(t.done), 0), COALESCE(SUM(t.skipped_at IS NOT NULL), 0),
-                EXISTS(SELECT 1 FROM day_notes n WHERE n.date = d.date)
+                EXISTS(SELECT 1 FROM day_notes n WHERE n.date = d.date),
+                COALESCE(SUM(CASE WHEN t.skipped_at IS NULL THEN t.duration_min END), 0)
          FROM (SELECT date FROM tasks WHERE deleted_at IS NULL AND missed_at IS NULL AND date BETWEEN ?1 AND ?2
                UNION SELECT date FROM day_notes WHERE date BETWEEN ?1 AND ?2) d
          LEFT JOIN tasks t ON t.date = d.date AND t.deleted_at IS NULL AND t.missed_at IS NULL
@@ -253,6 +254,7 @@ pub fn day_summaries(conn: &Connection, from: &str, to: &str) -> AppResult<Vec<D
             done: r.get(2)?,
             skipped: r.get(3)?,
             has_note: r.get(4)?,
+            minutes_planned: r.get(5)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -376,13 +378,94 @@ pub fn task_presets(conn: &Connection) -> AppResult<Vec<TaskPreset>> {
                 duration_min,
                 date,
                 uses: 0,
+                measured_min: None,
+                measured_count: 0,
             });
         }
     }
+    let measured = measured_durations(conn)?;
     Ok(groups
         .into_iter()
         .filter_map(|(preset, uses)| preset.map(|p| TaskPreset { uses, ..p }))
         .take(MAX_PRESETS)
+        .map(|mut p| {
+            if let Some(&(min, n)) = measured.get(&p.title.to_lowercase()) {
+                p.measured_min = Some(min);
+                p.measured_count = n;
+            }
+            p
+        })
+        .collect())
+}
+
+/// Ab wie vielen gemessenen Aufgaben der persönliche Schätzfaktor gilt (wie in den Erkenntnissen).
+const FACTOR_MIN_SAMPLES: usize = 8;
+
+/// Persönlicher Schätzfaktor: Median aus gemessener ÷ geschätzter Zeit über die
+/// letzten 100 erledigten Aufgaben mit Schätzung und Messung (ab 1 Minute).
+pub fn estimate_factor(conn: &Connection) -> AppResult<Option<EstimateFactor>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT t.duration_min,
+                (SELECT COALESCE(SUM(CASE WHEN w.manual_sec IS NOT NULL THEN w.manual_sec
+                        ELSE CAST(ROUND((julianday(w.ended_at) - julianday(w.started_at)) * 86400) AS INTEGER) END), 0)
+                   FROM work_sessions w WHERE w.task_id = t.id AND (w.ended_at IS NOT NULL OR w.manual_sec IS NOT NULL)) AS sec
+         FROM tasks t
+         WHERE t.done = 1 AND t.deleted_at IS NULL AND t.duration_min IS NOT NULL
+         ORDER BY t.done_at DESC, t.id DESC",
+    )?;
+    let mut ratios: Vec<f64> = Vec::new();
+    for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
+        let (min, sec) = row?;
+        if sec >= 60 && min > 0 {
+            ratios.push(sec as f64 / (min as f64 * 60.0));
+        }
+        if ratios.len() >= 100 {
+            break;
+        }
+    }
+    if ratios.len() < FACTOR_MIN_SAMPLES {
+        return Ok(None);
+    }
+    ratios.sort_by(|a, b| a.total_cmp(b));
+    let m = ratios.len() / 2;
+    let factor = if ratios.len() % 2 == 1 { ratios[m] } else { (ratios[m - 1] + ratios[m]) / 2.0 };
+    Ok(Some(EstimateFactor { factor, n: ratios.len() as i64 }))
+}
+
+/// Wie viele der letzten erledigten Male mit Zeitmessung in den Durchschnitt eingehen.
+const MEASURED_RECENT: usize = 5;
+
+/// Ø gemessene Dauer je Titel (klein geschrieben): die letzten erledigten Male mit
+/// gemessener Zeit, auf 5 Minuten gerundet – erst ab 2 Malen, sonst zu zufällig.
+fn measured_durations(conn: &Connection) -> AppResult<HashMap<String, (i64, i64)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT t.title,
+                (SELECT COALESCE(SUM(CASE WHEN w.manual_sec IS NOT NULL THEN w.manual_sec
+                        ELSE CAST(ROUND((julianday(w.ended_at) - julianday(w.started_at)) * 86400) AS INTEGER) END), 0)
+                   FROM work_sessions w WHERE w.task_id = t.id AND (w.ended_at IS NOT NULL OR w.manual_sec IS NOT NULL)) AS sec
+         FROM tasks t
+         WHERE t.done = 1 AND t.deleted_at IS NULL
+         ORDER BY t.done_at DESC, t.id DESC",
+    )?;
+    let mut by: HashMap<String, Vec<i64>> = HashMap::new();
+    for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+        let (title, sec) = row?;
+        if sec < 60 {
+            continue;
+        }
+        let v = by.entry(title.trim().to_lowercase()).or_default();
+        if v.len() < MEASURED_RECENT {
+            v.push(sec);
+        }
+    }
+    Ok(by
+        .into_iter()
+        .filter(|(_, v)| v.len() >= 2)
+        .map(|(k, v)| {
+            let avg_min = v.iter().sum::<i64>() as f64 / v.len() as f64 / 60.0;
+            let rounded = ((avg_min / 5.0).round() as i64 * 5).clamp(5, 1440);
+            (k, (rounded, v.len() as i64))
+        })
         .collect())
 }
 
@@ -537,8 +620,8 @@ pub fn set_skip_reason(conn: &Connection, id: i64, reason: Option<&str>) -> AppR
 
 fn check_effort(difficulty: Option<i64>, duration_min: Option<i64>) -> AppResult<()> {
     if let Some(d) = difficulty {
-        if !(1..=10).contains(&d) {
-            return Err(AppError::msg("Die Schwierigkeit muss zwischen 1 und 10 liegen."));
+        if !(1..=5).contains(&d) {
+            return Err(AppError::msg("Die Schwierigkeit muss zwischen 1 und 5 liegen."));
         }
     }
     if let Some(m) = duration_min {
@@ -906,6 +989,11 @@ pub fn freeze_sort(conn: &mut Connection, mode: &str) -> AppResult<()> {
 }
 
 /// Aufgaben, die von diesem Tag weg verschoben wurden.
+/// Von wie vielen Tagen diese Aufgabe schon weggeschoben wurde (für den Hinweis beim dritten Mal).
+pub fn postpone_count(conn: &Connection, id: i64) -> AppResult<i64> {
+    Ok(conn.query_row("SELECT COUNT(*) FROM postponements WHERE task_id = ?1", [id], |r| r.get(0))?)
+}
+
 pub fn list_postponed(conn: &Connection, date: &str) -> AppResult<Vec<Postponed>> {
     check_date(date)?;
     let mut stmt = conn.prepare_cached(
@@ -1099,7 +1187,7 @@ pub fn list_template_history(conn: &Connection) -> AppResult<Vec<Template>> {
 
 fn load_templates(conn: &Connection, include_deleted: bool) -> AppResult<Vec<Template>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT id, title, notes, category_id, active, position, difficulty, duration_min, deleted_at IS NOT NULL
+        "SELECT id, title, notes, category_id, active, position, difficulty, duration_min, deleted_at IS NOT NULL, weekdays
          FROM daily_templates WHERE ?1 OR deleted_at IS NULL ORDER BY position, id",
     )?;
     let mut templates: Vec<Template> = stmt
@@ -1115,6 +1203,7 @@ fn load_templates(conn: &Connection, include_deleted: bool) -> AppResult<Vec<Tem
                 difficulty: r.get(6)?,
                 duration_min: r.get(7)?,
                 deleted: r.get(8)?,
+                weekdays: r.get(9)?,
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -1226,6 +1315,19 @@ pub fn set_template_active(conn: &mut Connection, id: i64, active: bool, today: 
     }
     tx.commit()?;
     Ok(())
+}
+
+/// An welchen Wochentagen die Daily Aufgabe erstellt wird (Bit 0 = Montag … Bit 6 = Sonntag).
+/// Gilt wie jede Änderung an einer Vorlage ab morgen – die heutige Aufgabe bleibt, wie sie ist.
+pub fn set_template_weekdays(conn: &Connection, id: i64, weekdays: i64) -> AppResult<()> {
+    if !(1..=127).contains(&weekdays) {
+        return Err(AppError::msg("Wähle mindestens einen Wochentag."));
+    }
+    touch_template(
+        conn,
+        "UPDATE daily_templates SET weekdays = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL",
+        &[&weekdays, &now(), &id],
+    )
 }
 
 pub fn set_template_difficulty(conn: &Connection, id: i64, difficulty: Option<i64>) -> AppResult<()> {
@@ -1378,19 +1480,28 @@ pub fn reorder_template_subtasks(conn: &mut Connection, template_id: i64, ids: &
     Ok(())
 }
 
-/// Erzeugt für `date` je aktiver Vorlage genau eine Instanz – außer es wurde für
-/// diese Vorlage an diesem Tag bereits eine erzeugt (auch wenn sie inzwischen
-/// gelöscht wurde). Neue Daily Aufgaben werden oben in die Tagesliste eingefügt.
+/// Bit des Wochentags in der Wochentags-Maske einer Vorlage (Bit 0 = Montag … Bit 6 = Sonntag).
+fn weekday_bit(date: &str) -> AppResult<i64> {
+    use chrono::Datelike;
+    let d = NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|_| AppError::msg("Ungültiges Datum."))?;
+    Ok(1 << d.weekday().num_days_from_monday())
+}
+
+/// Erzeugt für `date` je aktiver Vorlage, die an diesem Wochentag dran ist, genau
+/// eine Instanz – außer es wurde für diese Vorlage an diesem Tag bereits eine
+/// erzeugt (auch wenn sie inzwischen gelöscht wurde). Neue Daily Aufgaben werden
+/// oben in die Tagesliste eingefügt.
 fn generate_for_date(conn: &Connection, date: &str, only: Option<i64>) -> AppResult<usize> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, title, notes, category_id, difficulty, duration_min FROM daily_templates
          WHERE active = 1 AND deleted_at IS NULL AND (?2 IS NULL OR id = ?2)
+           AND (weekdays & ?3) != 0
            AND id NOT IN (SELECT template_id FROM daily_generations WHERE date = ?1)
          ORDER BY position, id",
     )?;
     type Tpl = (i64, String, String, Option<i64>, Option<i64>, Option<i64>);
     let templates: Vec<Tpl> = stmt
-        .query_map(params![date, only], |r| {
+        .query_map(params![date, only, weekday_bit(date)?], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
         })?
         .collect::<Result<_, _>>()?;
@@ -1599,6 +1710,8 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> AppResult<()> {
         "sort_mode" => SORT_MODES.contains(&value),
         "history_retention" => RETENTION_OPTIONS.contains(&value),
         "backup_keep" => BACKUP_KEEP_OPTIONS.contains(&value),
+        // ab welcher vollen Stunde „Tag abschließen“ angeboten wird
+        "day_close_hour" => value.parse::<u8>().is_ok_and(|h| h <= 23),
         _ => false,
     };
     if !valid {
@@ -1688,24 +1801,34 @@ pub fn done_minutes(conn: &Connection, from: &str, to: &str) -> AppResult<Vec<Da
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-fn streaks(done_dates: &std::collections::BTreeSet<NaiveDate>, today: NaiveDate) -> (i64, i64) {
-    // aktuelle Serie: heute zählt, wenn erledigt – sonst ab gestern rückwärts
+/// Serien einer Daily Aufgabe über ihre geplanten Tage (Wochentage, Pausen zählen nicht):
+/// aktuelle Serie und Rekord. Ein heute noch offener Tag unterbricht die Serie nicht.
+fn planned_streaks(
+    planned: &std::collections::BTreeSet<NaiveDate>,
+    done: &std::collections::BTreeSet<NaiveDate>,
+    today: NaiveDate,
+) -> (i64, i64) {
+    let days: Vec<NaiveDate> = planned.iter().chain(done.iter()).copied().filter(|d| *d <= today).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     let mut current = 0;
-    let mut day = if done_dates.contains(&today) { today } else { today - chrono::Duration::days(1) };
-    while done_dates.contains(&day) {
-        current += 1;
-        day -= chrono::Duration::days(1);
+    for (i, d) in days.iter().rev().enumerate() {
+        if done.contains(d) {
+            current += 1;
+        } else if i == 0 && *d == today {
+            continue;
+        } else {
+            break;
+        }
     }
-    let (mut best, mut run, mut prev): (i64, i64, Option<NaiveDate>) = (0, 0, None);
-    for d in done_dates.iter().filter(|d| **d <= today) {
-        run = match prev {
-            Some(p) if *d - p == chrono::Duration::days(1) => run + 1,
-            _ => 1,
-        };
-        best = best.max(run);
-        prev = Some(*d);
+    let (mut best, mut run) = (0, 0);
+    for d in &days {
+        if done.contains(d) {
+            run += 1;
+            best = best.max(run);
+        } else {
+            run = 0;
+        }
     }
-    (current, best)
+    (current, best.max(current))
 }
 
 /// Alle Kennzahlen für die Statistik-Seite. `from` begrenzt die
@@ -1802,13 +1925,13 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
         }
     }
 
-    let mut difficulty = vec![0i64; 10];
+    let mut difficulty = vec![0i64; 5];
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT difficulty, COUNT(*) FROM tasks WHERE {DONE_IN_RANGE} AND difficulty IS NOT NULL GROUP BY 1"
     ))?;
     for row in stmt.query_map([from, today], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
         let (d, n) = row?;
-        if (1..=10).contains(&d) {
+        if (1..=5).contains(&d) {
             difficulty[(d - 1) as usize] = n;
         }
     }
@@ -1918,7 +2041,16 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
             .query_map([t.id], |r| r.get::<_, String>(0))?
             .filter_map(|d| d.ok().and_then(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok()))
             .collect();
-        let (current_streak, best_streak) = streaks(&done_dates, today_d);
+        // geplante Tage = Tage mit einer Instanz (erledigt, offen, übersprungen) oder einer verpassten
+        let mut stmt = conn.prepare_cached(
+            "SELECT date FROM tasks WHERE template_id = ?1 AND deleted_at IS NULL AND date IS NOT NULL
+             UNION SELECT date FROM missed_dailies WHERE template_id = ?1",
+        )?;
+        let planned_dates: std::collections::BTreeSet<NaiveDate> = stmt
+            .query_map([t.id], |r| r.get::<_, String>(0))?
+            .filter_map(|d| d.ok().and_then(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok()))
+            .collect();
+        let (current_streak, best_streak) = planned_streaks(&planned_dates, &done_dates, today_d);
         let done = done_dates
             .iter()
             .filter(|d| {
@@ -2294,6 +2426,64 @@ mod tests {
     }
 
     #[test]
+    fn postpone_count_counts_each_day_once() {
+        let c = conn();
+        let t = create_task(&c, "Bericht", Some(MON), None).unwrap();
+        assert_eq!(postpone_count(&c, t.id).unwrap(), 0);
+        // Mo → Di (heute Di) und Di → 25. (von heute weg): zwei Verschiebungen
+        move_task(&c, t.id, Some(TUE), TUE).unwrap();
+        move_task(&c, t.id, Some("2026-11-25"), TUE).unwrap();
+        // Umplanen in der Zukunft zählt nicht
+        move_task(&c, t.id, Some("2026-11-26"), TUE).unwrap();
+        assert_eq!(postpone_count(&c, t.id).unwrap(), 2);
+    }
+
+    #[test]
+    fn daily_only_on_chosen_weekdays() {
+        let mut c = conn();
+        // Mi 18.11. angelegt (jeden Tag) → heute sofort da
+        let t = create_template(&mut c, "Sport", None, WED).unwrap();
+        assert_eq!(t.weekdays, 127);
+        assert_eq!(list_day(&c, WED).unwrap().len(), 1);
+        // nur Mo + Fr (Bit 0 und 4): gilt ab morgen, heute bleibt
+        set_template_weekdays(&c, t.id, 1 | 1 << 4).unwrap();
+        assert_eq!(list_templates(&c).unwrap()[0].weekdays, 17);
+        assert_eq!(list_day(&c, WED).unwrap().len(), 1, "heutige Aufgabe bleibt");
+        ensure_day(&mut c, THU).unwrap();
+        assert!(list_day(&c, THU).unwrap().is_empty(), "Donnerstag nicht gewählt");
+        ensure_day(&mut c, "2026-11-20").unwrap();
+        assert_eq!(list_day(&c, "2026-11-20").unwrap().len(), 1, "Freitag gewählt");
+        // kein Tag gewählt geht nicht
+        assert!(set_template_weekdays(&c, t.id, 0).is_err());
+        assert!(set_template_weekdays(&c, t.id, 128).is_err());
+        // Pausieren und an einem nicht gewählten Tag wieder aktivieren: heute keine Aufgabe
+        set_template_active(&mut c, t.id, false, "2026-11-21").unwrap();
+        set_template_active(&mut c, t.id, true, "2026-11-21").unwrap();
+        assert!(list_day(&c, "2026-11-21").unwrap().is_empty(), "Samstag nicht gewählt");
+    }
+
+    #[test]
+    fn daily_streak_counts_only_planned_days() {
+        let mut c = conn();
+        // Mo 16.11.: nur Mo/Mi/Fr geplant
+        let t = create_template(&mut c, "Sport", None, MON).unwrap();
+        set_template_weekdays(&c, t.id, 1 | 1 << 2 | 1 << 4).unwrap();
+        let done_on = |c: &mut Connection, day: &str| {
+            ensure_day(c, day).unwrap();
+            let id = list_day(c, day).unwrap().iter().find(|x| x.template_id == Some(t.id)).unwrap().id;
+            set_task_done(c, id, true).unwrap();
+        };
+        done_on(&mut c, MON);
+        ensure_day(&mut c, TUE).unwrap();
+        done_on(&mut c, WED);
+        ensure_day(&mut c, THU).unwrap();
+        done_on(&mut c, "2026-11-20");
+        let st = stats(&c, "2026-11-21", None).unwrap();
+        let s = st.templates.iter().find(|x| x.template_id == t.id).unwrap();
+        assert_eq!((s.current_streak, s.best_streak), (3, 3), "Di und Do waren nicht geplant");
+    }
+
+    #[test]
     fn ensure_day_is_idempotent_no_duplicates() {
         let mut c = conn();
         create_template(&mut c, "Supplemente nehmen", None, WED).unwrap();
@@ -2510,7 +2700,7 @@ mod tests {
         create_task(&c, "C", Some(THU), None).unwrap();
         set_task_done(&c, a.id, true).unwrap();
         let s = day_summaries(&c, WED, THU).unwrap();
-        assert_eq!(s[0], DaySummary { date: WED.into(), total: 2, done: 1, skipped: 0, has_note: false });
+        assert_eq!(s[0], DaySummary { date: WED.into(), total: 2, done: 1, skipped: 0, has_note: false, minutes_planned: 0 });
         assert_eq!(s[1].total, 1);
         assert_eq!(titles(&list_overdue(&c, THU).unwrap()), ["B"]);
     }
@@ -3067,21 +3257,24 @@ mod tests {
         assert_eq!(get_settings(&c).unwrap()["theme"], "dark");
         assert!(set_setting(&c, "theme", "pink").is_err());
         assert!(set_setting(&c, "hack", "x").is_err());
+        set_setting(&c, "day_close_hour", "21").unwrap();
+        assert!(set_setting(&c, "day_close_hour", "24").is_err());
+        assert!(set_setting(&c, "day_close_hour", "abends").is_err());
     }
 
     #[test]
     fn effort_is_validated_and_carried_along() {
         let mut c = conn();
         let g = create_task(&c, "Fahrrad", None, None).unwrap();
-        set_task_difficulty(&c, g.id, Some(7)).unwrap();
+        set_task_difficulty(&c, g.id, Some(4)).unwrap();
         set_task_duration(&c, g.id, Some(45)).unwrap();
-        assert!(set_task_difficulty(&c, g.id, Some(11)).is_err());
+        assert!(set_task_difficulty(&c, g.id, Some(6)).is_err());
         assert!(set_task_difficulty(&c, g.id, Some(0)).is_err());
         assert!(set_task_duration(&c, g.id, Some(0)).is_err());
         let copy = copy_task(&mut c, g.id, Some(WED)).unwrap();
-        assert_eq!((copy.difficulty, copy.duration_min), (Some(7), Some(45)));
+        assert_eq!((copy.difficulty, copy.duration_min), (Some(4), Some(45)));
         let moved = move_task(&c, copy.id, Some(THU), WED).unwrap();
-        assert_eq!((moved.difficulty, moved.duration_min), (Some(7), Some(45)));
+        assert_eq!((moved.difficulty, moved.duration_min), (Some(4), Some(45)));
         set_task_duration(&c, g.id, None).unwrap();
         assert_eq!(get_task(&c, g.id).unwrap().duration_min, None);
 
@@ -3127,7 +3320,7 @@ mod tests {
             set_task_done(&c, id, true).unwrap();
         }
         let a = create_task(&c, "A", Some(TUE), Some(cats[0].id)).unwrap();
-        set_task_difficulty(&c, a.id, Some(8)).unwrap();
+        set_task_difficulty(&c, a.id, Some(4)).unwrap();
         set_task_duration(&c, a.id, Some(60)).unwrap();
         set_task_done(&c, a.id, true).unwrap();
         create_task(&c, "B", Some(TUE), Some(cats[0].id)).unwrap();
@@ -3146,7 +3339,7 @@ mod tests {
         assert!(!st.days.iter().any(|d| d.date == "2027-05-01"), "weiter entfernte Zukunft nicht");
         let lesen = st.templates.iter().find(|x| x.template_id == t.id).unwrap();
         assert_eq!((lesen.current_streak, lesen.best_streak, lesen.done), (3, 3, 3));
-        assert_eq!(st.difficulty[7], 1);
+        assert_eq!(st.difficulty[3], 1);
         assert_eq!(st.general_done, 1);
         let school = st.categories.iter().find(|x| x.category_id == Some(cats[0].id)).unwrap();
         assert_eq!((school.done, school.minutes), (1, 60));
@@ -3163,15 +3356,24 @@ mod tests {
     fn streak_logic() {
         use std::collections::BTreeSet;
         let d = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
-        let set: BTreeSet<NaiveDate> = ["2026-11-10", "2026-11-11", "2026-11-12", "2026-11-16", "2026-11-17"]
-            .iter().map(|s| d(s)).collect();
-        // heute (18.) noch nicht erledigt → Serie zählt bis gestern
-        assert_eq!(streaks(&set, d("2026-11-18")), (2, 3));
-        let mut set2 = set.clone();
-        set2.insert(d("2026-11-18"));
-        assert_eq!(streaks(&set2, d("2026-11-18")), (3, 3));
-        assert_eq!(streaks(&set, d("2026-11-20")), (0, 3), "Lücke beendet die Serie");
-        assert_eq!(streaks(&BTreeSet::new(), d("2026-11-20")), (0, 0));
+        let set = |xs: &[&str]| xs.iter().map(|s| d(s)).collect::<BTreeSet<NaiveDate>>();
+        // jeden Tag geplant: 10.–12. und 16.–17. erledigt, 13.–15. verpasst
+        let done = set(&["2026-11-10", "2026-11-11", "2026-11-12", "2026-11-16", "2026-11-17"]);
+        let mut planned = done.clone();
+        planned.extend(set(&["2026-11-13", "2026-11-14", "2026-11-15", "2026-11-18"]));
+        // heute (18.) noch offen → Serie zählt bis gestern
+        assert_eq!(planned_streaks(&planned, &done, d("2026-11-18")), (2, 3));
+        let mut done2 = done.clone();
+        done2.insert(d("2026-11-18"));
+        assert_eq!(planned_streaks(&planned, &done2, d("2026-11-18")), (3, 3));
+        // ein verpasster geplanter Tag beendet die Serie
+        let mut planned3 = planned.clone();
+        planned3.insert(d("2026-11-19"));
+        assert_eq!(planned_streaks(&planned3, &done2, d("2026-11-20")), (0, 3), "verpasst beendet die Serie");
+        assert_eq!(planned_streaks(&BTreeSet::new(), &BTreeSet::new(), d("2026-11-20")), (0, 0));
+        // nur Mo/Mi/Fr geplant: Tage dazwischen unterbrechen die Serie nicht
+        let mwf = set(&["2026-11-09", "2026-11-11", "2026-11-13", "2026-11-16"]);
+        assert_eq!(planned_streaks(&mwf, &mwf, d("2026-11-17")), (4, 4));
     }
 
     #[test]
@@ -3257,14 +3459,14 @@ mod tests {
         let mut c = conn();
         create_template(&mut c, "Sport", None, MON).unwrap();
         let t = create_task(&c, "Mathe", Some(MON), None).unwrap();
-        set_task_difficulty(&c, t.id, Some(6)).unwrap();
+        set_task_difficulty(&c, t.id, Some(3)).unwrap();
         add_subtask(&c, t.id, "x").unwrap();
         update_task_notes(&c, t.id, "Notiz").unwrap();
         set_task_done(&c, t.id, true).unwrap();
         ensure_day(&mut c, TUE).unwrap();
         let d = insight_data(&c, TUE).unwrap();
         let m = d.tasks.iter().find(|x| x.title == "Mathe").unwrap();
-        assert!(m.done && m.notes && m.subtasks == 1 && m.difficulty == Some(6));
+        assert!(m.done && m.notes && m.subtasks == 1 && m.difficulty == Some(3));
         let at = m.done_at.as_deref().unwrap();
         assert_eq!(at.len(), 16, "lokale Zeit im Format YYYY-MM-DD HH:MM: {at}");
         assert_eq!(m.created, local_today());
@@ -3276,12 +3478,66 @@ mod tests {
     fn create_task_with_effort_is_validated() {
         let c = conn();
         let sport = list_categories(&c).unwrap()[2].id;
-        let t = create_task_with(&c, "Gym", Some(WED), Some(sport), Some(6), Some(60)).unwrap();
-        assert_eq!((t.category_id, t.difficulty, t.duration_min), (Some(sport), Some(6), Some(60)));
+        let t = create_task_with(&c, "Gym", Some(WED), Some(sport), Some(3), Some(60)).unwrap();
+        assert_eq!((t.category_id, t.difficulty, t.duration_min), (Some(sport), Some(3), Some(60)));
         assert!(create_task_with(&c, "Gym", Some(WED), None, Some(11), None).is_err());
         assert!(create_task_with(&c, "Gym", Some(WED), None, None, Some(0)).is_err());
         assert!(create_task_with(&c, "Gym", None, Some(9999), None, None).is_err());
         assert_eq!(list_day(&c, WED).unwrap().len(), 1, "fehlgeschlagene Versuche legen nichts an");
+    }
+
+    #[test]
+    fn presets_offer_the_average_measured_duration() {
+        let c = conn();
+        let timed = |title: &str, day: &str, min: i64, done_at: &str| {
+            let t = create_task_with(&c, title, Some(day), None, None, Some(60)).unwrap();
+            set_task_done(&c, t.id, true).unwrap();
+            c.execute("UPDATE tasks SET done_at = ?1 WHERE id = ?2", params![done_at, t.id]).unwrap();
+            c.execute(
+                "INSERT INTO work_sessions (task_id, started_at, ended_at, manual_sec, day) VALUES (?1, ?2, ?2, ?3, ?4)",
+                params![t.id, done_at, min * 60, day],
+            )
+            .unwrap();
+        };
+        // eine Messung reicht nicht
+        timed("Gym", MON, 80, "2026-11-16T10:00:00.000Z");
+        let p = task_presets(&c).unwrap();
+        assert_eq!((p[0].measured_min, p[0].measured_count), (None, 0));
+        timed("gym", TUE, 100, "2026-11-17T10:00:00.000Z");
+        let p = task_presets(&c).unwrap();
+        assert_eq!((p[0].measured_min, p[0].measured_count), (Some(90), 2), "Ø 90 min, Schätzung bleibt 60");
+        assert_eq!(p[0].duration_min, Some(60));
+        // nur die letzten 5 zählen
+        for (i, day) in ["2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22"].iter().enumerate() {
+            timed("Gym", day, 30, &format!("{day}T10:0{i}:00.000Z"));
+        }
+        let p = task_presets(&c).unwrap();
+        assert_eq!((p[0].measured_min, p[0].measured_count), (Some(30), 5));
+    }
+
+    #[test]
+    fn estimate_factor_needs_enough_measurements() {
+        let c = conn();
+        let timed = |i: usize, est: i64, worked_min: i64| {
+            let t = create_task_with(&c, &format!("A{i}"), Some(MON), None, None, Some(est)).unwrap();
+            set_task_done(&c, t.id, true).unwrap();
+            c.execute(
+                "INSERT INTO work_sessions (task_id, started_at, ended_at, manual_sec, day) VALUES (?1, 'x', 'x', ?2, ?3)",
+                params![t.id, worked_min * 60, MON],
+            )
+            .unwrap();
+        };
+        for i in 0..7 {
+            timed(i, 30, 39);
+        }
+        assert_eq!(estimate_factor(&c).unwrap(), None, "erst ab 8 Messungen");
+        timed(7, 60, 78);
+        let f = estimate_factor(&c).unwrap().unwrap();
+        assert_eq!(f.n, 8);
+        assert!((f.factor - 1.3).abs() < 1e-9, "{}", f.factor);
+        // Tagesübersicht: geplante Minuten ohne Übersprungenes
+        let s = day_summaries(&c, MON, MON).unwrap();
+        assert_eq!(s[0].minutes_planned, 7 * 30 + 60);
     }
 
     #[test]
@@ -3290,7 +3546,7 @@ mod tests {
         let cats = list_categories(&c).unwrap();
         let (sport, privat) = (cats[2].id, cats[1].id);
         create_task_with(&c, "Gym", Some(MON), Some(privat), Some(3), Some(30)).unwrap();
-        create_task_with(&c, "gym ", Some(TUE), Some(sport), Some(6), Some(60)).unwrap();
+        create_task_with(&c, "gym ", Some(TUE), Some(sport), Some(3), Some(60)).unwrap();
         // jüngste „Gym“ ganz ohne Werte: liefert nichts, zählt aber mit
         create_task(&c, "GYM", Some(WED), None).unwrap();
         create_task(&c, "Einkaufen", Some(WED), None).unwrap();
@@ -3303,7 +3559,7 @@ mod tests {
         let titles: Vec<_> = p.iter().map(|p| p.title.as_str()).collect();
         assert_eq!(titles, ["übung", "gym"], "neueste zuerst, ohne Werte und gelöscht fehlen");
         let gym = &p[1];
-        assert_eq!((gym.category_id, gym.difficulty, gym.duration_min), (Some(sport), Some(6), Some(60)));
+        assert_eq!((gym.category_id, gym.difficulty, gym.duration_min), (Some(sport), Some(3), Some(60)));
         assert_eq!(gym.date.as_deref(), Some(TUE));
         assert_eq!(gym.uses, 3);
         // Umlaute werden unabhängig von Groß-/Kleinschreibung zusammengefasst

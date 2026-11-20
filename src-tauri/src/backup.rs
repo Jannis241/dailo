@@ -326,7 +326,7 @@ mod tests {
         std::fs::create_dir_all(legacy.join("Backups")).unwrap();
         // alte Datenbank im WAL-Modus mit Version 1 anlegen
         {
-            let mut c = db::open(&legacy.join("tagwerk.sqlite")).unwrap();
+            let c = db::open(&legacy.join("tagwerk.sqlite")).unwrap();
             c.execute_batch(include_str!("../fixtures/schema_v1.sql")).unwrap();
             c.pragma_update(None, "user_version", 1).unwrap();
             c.execute("INSERT INTO categories (name, color, position, created_at) VALUES ('Schule','blue',0,'2026-11-01T10:00:00Z')", []).unwrap();

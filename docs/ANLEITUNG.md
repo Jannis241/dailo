@@ -1,6 +1,6 @@
 # Dailo – Anleitung
 
-Persönliche Aufgabenplanung für macOS – Heute, die nächsten Tage, allgemeine Aufgaben und tägliche Routinen. Alle Daten bleiben lokal auf deinem Mac.
+Persönliche Aufgabenplanung für macOS – Heute, die nächsten Tage, allgemeine Aufgaben und Routinen. Alle Daten bleiben lokal auf deinem Mac.
 
 ---
 
@@ -28,31 +28,35 @@ Voraussetzung: macOS 11 (Big Sur) oder neuer – Apple-Chip (M1 und neuer) und I
 | Bereich | Wofür |
 |---|---|
 | **Heute** (⌘1) | Startansicht: alle Aufgaben des heutigen Tages, Fortschritt, unerledigte Aufgaben früherer Tage, Notiz zum Tag. Die Zahl daneben zeigt, was heute noch offen ist – Erledigtes und Übersprungenes zählt nicht mit |
-| **Wochenübersicht** (⌘2) | Leiste mit 7 Tagen; ein Tag anklicken zeigt seine Aufgaben. Pfeile blättern 7 Tage weiter, das Kalendersymbol springt zu einem beliebigen Datum |
+| **Wochenübersicht** (⌘2) | Die 7 Tage der Leiste untereinander, jeder mit seinen offenen Aufgaben. Ein Tag in der Leiste springt zu ihm, ein Klick auf den Tageskopf öffnet ihn mit allem. Pfeile blättern 7 Tage weiter, das Kalendersymbol springt zu einem beliebigen Datum |
 | **Allgemein** (⌘3) | Aufgaben ohne festen Tag („Fahrrad reparieren“) |
-| **Daily Aufgaben** (⌘4) | Tägliche Routinen verwalten |
+| **Daily Aufgaben** (⌘4) | Routinen verwalten – jeden Tag oder an festen Wochentagen |
 | **Statistik** (⌘5) | Serien, Erfüllungsquote, Verlauf, Aktivitätskalender, Wochentage, Tageszeit, Kategorien, Schwierigkeit, Übersprungenes & Verschobenes, Stimmung, Daily-Quoten, Ausblick |
-| **Einstellungen** (⌘6) | Kategorien, Hell/Dunkel, Akzentfarbe, Datensicherung, Datenschutz |
+| **Einstellungen** (⌘6) | Hell/Dunkel, Akzentfarbe, ab wann „Tag abschließen“ erscheint, Kategorien, Datensicherung, Datenschutz |
 
 ### Aufgaben
 
-- **Anlegen:** Titel ins Feld oben tippen → **Enter**. Das Etikett-Symbol rechts im Feld wählt eine Kategorie für neue Aufgaben – sie bleibt in allen Ansichten gewählt, bis du sie änderst oder Dailo schließt.
-- **Wie früher übernehmen:** Gab es eine Aufgabe mit diesem Namen schon (Groß-/Kleinschreibung egal), schlägt Dailo sie beim Tippen unter dem Feld vor – mit Kategorie, Dauer und Schwierigkeit vom letzten Mal. **↑/↓** und **Enter** (oder ein Klick) legt die Aufgabe mit diesen Werten an, **Esc** schließt die Vorschläge, **Enter** ohne Auswahl legt sie wie gewohnt ohne Werte an. Funktioniert in *Heute*, der *Wochenübersicht* und bei *Allgemein*. Hatte die frühere Aufgabe keine Kategorie, gilt die im Feld gewählte.
+- **Anlegen:** Titel ins Feld oben tippen → **Enter**. Das Etikett-Symbol rechts im Feld wählt eine Kategorie für neue Aufgaben – sie bleibt in allen Ansichten gewählt, bis du sie änderst oder Dailo schließt. Ganz unten in dieser Auswahl (und bei den Kategorien einer aufgeklappten Aufgabe unter **+ Neu**) legst du eine neue Kategorie direkt an: Name tippen, **Enter** – die Farbe wählt Dailo (änderbar in den Einstellungen).
+- **Wie früher übernehmen:** Gab es eine Aufgabe mit diesem Namen schon (Groß-/Kleinschreibung egal), schlägt Dailo sie beim Tippen unter dem Feld vor – mit Kategorie, Schwierigkeit und Dauer vom letzten Mal. Hast du die Zeit bei dieser Aufgabe schon mindestens zweimal gemessen („In Arbeit“), nimmt Dailo statt der alten Schätzung den **Durchschnitt der letzten (bis zu 5) gemessenen Male**, auf 5 Minuten gerundet – im Vorschlag steht dann z. B. „1 h 30 · Ø gemessen (4×)“. Ändern kannst du die Dauer danach wie immer in der Aufgabe. **↑/↓** und **Enter** (oder ein Klick) legt die Aufgabe mit diesen Werten an, **Esc** schließt die Vorschläge, **Enter** ohne Auswahl legt sie wie gewohnt ohne Werte an. Funktioniert in *Heute*, der *Wochenübersicht* und bei *Allgemein*. Hatte die frühere Aufgabe keine Kategorie, gilt die im Feld gewählte.
 - **Abhaken:** Kreis links anklicken. Erledigte Aufgaben wandern in den einklappbaren Bereich **Erledigt**.
   - Hakst du eine Aufgabe in **„Offen von früheren Tagen“** ab, zählt sie **heute** als erledigt: Sie kommt auf heute, ihr ursprünglicher Tag zählt sie als verschoben (also ehrlich als dort nicht geschafft).
   - Hakst du eine Aufgabe an einem **zukünftigen Tag** ab (vorgearbeitet), kommt sie ebenfalls auf heute und zählt heute. Umplanen in der Zukunft zählt nicht als Verschiebung.
   - Hakst du in der Wochenübersicht direkt an einem **vergangenen Tag** ab, zählt sie an diesem Tag – zum Nachtragen, wenn du sie damals erledigt, aber vergessen hast abzuhaken.
   - In beiden ersten Fällen erscheint eine Meldung mit **Rückgängig**.
-- **Aufklappen & zuklappen:** Aufgabe anklicken – auch ein Klick auf den Namen klappt nur auf oder zu. Aufgeklappt bearbeitest du **Notizen**, **Unteraufgaben** (eigene Haken, per Ziehen sortierbar), **Aufwand** und **Kategorie**.
+- **Die Liste:** Aufgaben stehen als ruhige Zeilen mit feiner Trennlinie; eine Karte wird daraus erst beim Aufklappen (und für die Aufgabe „In Arbeit“). Unter dem Namen stehen – falls vorhanden – Daily, Kategorie, geschätzte Dauer 🕒, gemessene Zeit ⏱, Unteraufgaben (z. B. 1/3) und ein Symbol für Notizen. Die Schwierigkeit steht nur in der aufgeklappten Aufgabe.
+- **Aufklappen & zuklappen:** Aufgabe anklicken – auch ein Klick auf den Namen klappt nur auf oder zu. Aufgeklappt bearbeitest du **Notizen**, **Unteraufgaben** (eigene Haken, per Ziehen sortierbar), die **gearbeitete Zeit** und unter **Aufwand & Kategorie** Schwierigkeit, Dauer und Kategorie.
 - **Umbenennen = Doppelklick:** Doppelklick auf den Namen einer Aufgabe, einer Unteraufgabe, einer Daily-Vorlage oder auf die gearbeitete Zeit macht den Text bearbeitbar. **Enter** speichert, **Esc** bricht ab. (Per Tastatur: Tab bis zum Namen, dann Enter.)
-- **Aufwand (optional):** Schwierigkeit 1–10 und geschätzte Dauer (Schnellwahl oder eigene Minuten). In der Zeile steht die **geschätzte** Dauer mit einer Uhr 🕒, die **gemessene** Zeit aus „In Arbeit“ mit einer Stoppuhr ⏱. Über der Liste eines Tages steht neben der noch geplanten Zeit, wie viel du an diesem Tag **schon geschafft** hast (✓ … geschafft): alle an diesem Tag gemessene Zeit – auch an allgemeinen Aufgaben oder Aufgaben anderer Tage, die laufende zählt live mit – plus die geschätzte Dauer abgehakter Aufgaben, an denen nie Zeit gemessen wurde. Der Tooltip zeigt, wie viel davon gemessen und wie viel geschätzt ist. Erneutes Klicken auf einen gewählten Aufwand entfernt ihn.
+- **Aufwand (optional):** Schwierigkeit in 5 Stufen (*sehr leicht, leicht, mittel, schwer, sehr schwer*) und geschätzte Dauer (Schnellwahl oder eigene Minuten). Erneutes Klicken auf einen gewählten Wert entfernt ihn. Frühere Werte von 1–10 wurden beim Update auf Version 1.5 umgerechnet (1–2 → 1, 3–4 → 2, 5–6 → 3, 7–8 → 4, 9–10 → 5).
+- **Zeile über der Liste:** wie viele Aufgaben offen sind, ihre geschätzte Dauer (z. B. „≈ 2 h 30 min · 2 ohne Dauer“ – die Summe enthält nur Aufgaben mit Dauer) und wie viel du an diesem Tag **schon geschafft** hast (✓ … geschafft): alle an diesem Tag gemessene Zeit – auch an allgemeinen Aufgaben oder Aufgaben anderer Tage, die laufende zählt live mit – plus die geschätzte Dauer abgehakter Aufgaben, an denen nie Zeit gemessen wurde. Der Tooltip zeigt, wie viel davon gemessen und wie viel geschätzt ist.
+- **Realistisch:** Hast du schon mindestens 8 Aufgaben mit Schätzung erledigt und dabei die Zeit gemessen, kennt Dailo deinen persönlichen **Schätzfaktor** (Median aus gemessen ÷ geschätzt, über die letzten 100). Weicht er spürbar ab (mehr als ±10 %), steht neben der geplanten Zeit „realistisch ≈ …“ – z. B. bei 1,3× aus 2 h 30 realistisch ≈ 3 h 15. Gilt für heute und künftige Tage.
 - **Welcher Tag?** Gemessene Zeit zählt an dem Tag, an dem sie gelaufen ist – eine Sitzung über Mitternacht wird aufgeteilt. Von Hand nachgetragene Zeit zählt am Tag der Aufgabe (nie in der Zukunft; bei allgemeinen Aufgaben am Tag des Nachtragens). Korrigierst du die Zeit nach unten, wird zuerst am Tag der Aufgabe, dann an den jüngsten Tagen abgezogen. Diese Regeln gelten überall – auch für Arbeitszeit, Wochenvergleich und Erkenntnisse in der Statistik.
 - **Sortieren:** Rechts über der Liste – *Manuell*, *Kürzeste/Längste zuerst*, *Leichteste/Schwerste zuerst*, *Nach Kategorie*. Aufgaben ohne Angabe stehen am Ende. Die Einstellung gilt für alle Listen. Ziehen geht auch bei einer automatischen Sortierung: Dann wird die gerade angezeigte Reihenfolge in allen Listen zu deiner eigenen, nur die gezogene Aufgabe wandert an ihren neuen Platz, und die Sortierung steht danach auf „Manuell“.
 - **Reihenfolge:** Aufgabe mit der Maus nach oben/unten ziehen.
 - **Menü:** **Rechtsklick** auf eine Aufgabe (oder `…`, erscheint beim Darüberfahren): *Auf heute / Auf morgen*, **Auch morgen**, *Woanders hin …*, *Überspringen*, *Löschen* – bei einer Aufgabe in Arbeit zusätzlich *Nicht mehr in Arbeit*. Starten und Pausieren gehen direkt in der Zeile (▶ / ⏸).
+- **Tastatur:** **↑/↓** wählt eine Aufgabe (ohne Auswahl: die erste bzw. letzte), **Leertaste** hakt sie ab, **Enter** klappt auf/zu, **⌘→** verschiebt auf morgen (bei allgemeinen Aufgaben: für morgen einplanen), **S** startet oder pausiert, **⌫** löscht (mit Rückgängig), **⌥↑/⌥↓** schiebt sie in der Reihenfolge nach oben/unten. Danach ist automatisch die nächste Aufgabe gewählt.
 - **Löschen:** über das Menü. Unten erscheint **Rückgängig** – damit lässt sich jede gelöschte Aufgabe zurückholen.
 - **Mehrere auf einmal:** **⌘-Klick** auf Aufgaben wählt sie einzeln aus, **⇧-Klick** alles zwischen der zuletzt angeklickten und dieser (innerhalb einer Liste). Unten erscheint eine Leiste mit *Abhaken*, *Verschieben* (bei allgemeinen Aufgaben *Einplanen*; mit *Auch morgen* und *Woanders hin …*), *Überspringen* und *Löschen* – jeweils mit **Rückgängig**. **Esc**, ✕ oder ein Klick daneben hebt die Auswahl auf. Daily Aufgaben bleiben beim Verschieben an ihrem Tag.
-- **Mehr als sonst?** Ist für heute deutlich mehr Zeit geplant, als du an diesem Wochentag typischerweise erledigst (laut deinen Schätzungen der letzten Wochen), steht über der Liste dezent *mehr als sonst (meist ≈ 3 h)*.
+- **Mehr als sonst?** Ist für heute deutlich mehr Zeit geplant, als du an diesem Wochentag typischerweise erledigst (laut deinen Schätzungen der letzten Wochen), steht über der Liste dezent *mehr als sonst (meist ≈ 3 h)*. In der Tagesleiste (Wochenübersicht, Allgemein) bekommen heute und künftige Tage, für die das gilt, ein kleines Tacho-Symbol oben links. Verglichen wird dabei Geschätztes mit Geschätztem – der Schätzfaktor fließt hier bewusst nicht ein, sonst würde er doppelt zählen.
 
 ### In Arbeit & Zeitmessung
 
@@ -87,6 +91,7 @@ Was du dir für einen Tag vorgenommen hast und dann auf später schiebst, hast d
 - Verschiebst du eine offene Aufgabe **von heute oder einem vergangenen Tag** weg (auf einen anderen Tag, mit *Auf heute* aus „Offen von früheren Tagen“ oder über *Woanders hin … → Allgemein* in die allgemeinen Aufgaben), bleibt am ursprünglichen Tag ein Eintrag im Bereich **Nicht gemacht**, z. B. „Einkaufen – Verschoben auf morgen“. Ein Klick darauf springt dorthin, wo die Aufgabe jetzt steht; ist sie dort erledigt, steht „dort erledigt“ dabei.
 - Am ursprünglichen Tag zählt sie als **nicht geschafft**, am neuen Tag ganz normal – erledigst du sie dort, zählt sie dort als erledigt.
 - **Umplanen in der Zukunft** (z. B. von nächstem Mittwoch auf Freitag) ist nur Planung und zählt nicht.
+- **Schon zum dritten Mal?** Schiebst du eine Aufgabe zum dritten Mal von einem begonnenen Tag weg, fragt die Meldung einmalig: *Schon 3× verschoben – lieber bewusst überspringen?* **Überspringen** holt sie an ihren Tag zurück und überspringt sie dort (zählt dort ehrlich als nicht gemacht). Ignorierst du die Frage, bleibt sie verschoben.
 - **Rückgängig machen:** direkt über **Rückgängig** in der Meldung – oder jederzeit später mit **Zurückholen** am Eintrag im Bereich „Nicht gemacht“. Die Aufgabe steht dann wieder offen am ursprünglichen Tag, und die Verschiebung zählt nicht mehr. Wurde sie danach noch weiterverschoben (z. B. Mo → Di → Do), fallen auch diese späteren Verschiebungen weg. Eine Aufgabe, die du am neuen Tag schon erledigt hast, bleibt dort (kein Zurückholen).
 - Auch Zurückschieben auf den ursprünglichen Tag entfernt den Eintrag. Wird eine Aufgabe mehrmals verschoben, zählt sie an jedem dieser Tage einzeln. Löschst du eine Aufgabe, verschwinden auch ihre Verschiebe-Einträge.
 - Der Fortschrittsring zeigt Verschobenes grau („1 verschoben“), genau wie Übersprungenes.
@@ -100,25 +105,38 @@ Was du dir für einen Tag vorgenommen hast und dann auf später schiebst, hast d
 - Tage mit Notiz sind in der Tagesleiste der Wochenübersicht mit einem kleinen Notiz-Symbol markiert.
 - Der Notiztext wird **nie ausgewertet**. Für Statistik und Erkenntnisse zählt nur die Stimmung (1–5).
 
+### Tag abschließen
+
+Abends an einer Stelle entscheiden, was mit Offenem passiert – ohne Zwang, ohne Mitteilung.
+
+- **Wann:** Ab **20 Uhr** steht oben in *Heute* der Knopf **Tag abschließen**, solange noch etwas offen ist oder die Stimmung fehlt. Die Uhrzeit änderst du unter *Einstellungen → Darstellung* (16–23 Uhr).
+- **Die Karte** zeigt jede offene Aufgabe mit **Morgen · Überspringen · Allgemein** – dieselben Aktionen wie im Menü, sie zählen auch genauso (Morgen und Allgemein heute als verschoben, Überspringen als bewusst nicht gemacht). Daily Aufgaben haben nur *Überspringen*; lässt du sie offen, gelten sie um Mitternacht wie bisher als verpasst. Nach einem Klick steht dort z. B. „→ morgen“ mit **Rückgängig**. *Alle auf morgen* verschiebt alle übrigen Aufgaben auf einmal.
+- Darunter stehen **Stimmung und Notiz zum Tag** – dieselben wie unten in Heute. Beides kannst du jederzeit auch ohne die Karte eintragen.
+- Was du nicht anfasst, bleibt offen und steht morgen wie gewohnt bei „Offen von früheren Tagen“. Gespeichert wird nichts zusätzlich.
+
 ### Woanders hin: verschieben oder kopieren
 
 Es gibt nur zwei Fragen: **Wohin?** (ein Tag oder *Allgemein*) und **Bleibt sie auch hier?**
 
 - **Auf morgen** verschiebt eine Tagesaufgabe; **Auch morgen** legt eine Kopie auf morgen – die Aufgabe bleibt heute ganz normal offen (z. B. etwas, das du heute und morgen machst).
 - **Woanders hin …** öffnet die Ziel-Auswahl: *Heute*, *Morgen*, ein Tag im Kalender oder **Allgemein** (ohne Tag). Das Häkchen **Auch hier behalten** entscheidet: aus = verschieben, an = kopieren. Bei Tagesaufgaben ist es aus, bei allgemeinen Aufgaben an („In Allgemein behalten“) – so wird eine allgemeine Aufgabe eingeplant und bleibt in Allgemein. Nimmst du das Häkchen weg, wandert sie ganz auf den Tag.
-- **Ziehen:** In der Wochenübersicht eine Aufgabe auf einen Tag oder auf das Feld **Allgemein** (📥, hinter den Tagen) ziehen = verschieben. **Mit gedrückter ⌥-Taste** wird – wie im Finder – kopiert; die gezogene Aufgabe zeigt dann „+ Kopie“. In *Allgemein* legt Ziehen auf einen Tag immer eine Kopie an (einplanen).
+- **Ziehen:** In der Wochenübersicht eine Aufgabe auf einen anderen Tag der Liste, auf einen Tag in der Leiste oder auf das Feld **Allgemein** (📥, hinter den Tagen) ziehen = verschieben. Innerhalb eines Tages ändert Ziehen die Reihenfolge. **Mit gedrückter ⌥-Taste** wird – wie im Finder – kopiert; die gezogene Aufgabe zeigt dann „+ Kopie“. In *Allgemein* legt Ziehen auf einen Tag immer eine Kopie an (einplanen).
 - **Eine Kopie** ist eine neue, offene Aufgabe mit Titel, Notizen, Kategorie, Aufwand und Unteraufgaben (alle unerledigt) – ohne gemessene Zeit. Das Original zeigt „eingeplant: Fr 20.11.“.
+- **Eingeplante Kopie erledigt:** Steht das Original noch offen in *Allgemein*, fragt eine Meldung *Auch „…“ in Allgemein abhaken?* – **Abhaken** erledigt es dort auch. Ignorierst du sie, bleibt das Original offen (für Aufgaben, die über mehrere Tage gehen).
 - **Verschieben** nimmt alles mit (Unteraufgaben, Notizen, Status, Zeit). Von einem schon begonnenen Tag weg zählt es dort als nicht geschafft (siehe oben) – Kopieren dagegen nicht.
 
 ### Daily Aufgaben
 
-- Unter **Daily Aufgaben** legst du Routinen an (z. B. „Supplemente nehmen“). Jede wird ab sofort **jeden Tag automatisch als eigene Aufgabe** erstellt – gekennzeichnet mit ↻ *Daily*.
+- Unter **Daily Aufgaben** („Deine Routinen“) legst du Routinen an (z. B. „Supplemente nehmen“). Jede wird ab sofort **automatisch als eigene Aufgabe** erstellt – gekennzeichnet mit ↻ *Daily*.
+- **Wochentage:** In der aufgeklappten Routine wählst du unter *Wochentage*, an welchen Tagen sie erscheint (Standard: jeden Tag; mindestens ein Tag bleibt gewählt). An der Routine steht dann z. B. „Mo · Mi · Fr“ oder „Mo–Fr“. Wie jede Änderung an einer Vorlage gilt das ab morgen – die heutige Aufgabe bleibt.
+- **Quote und Serien zählen nur geplante Tage:** Ein Wochentag, an dem die Routine nicht dran ist, unterbricht ihre Serie nicht – und auch ein pausierter Zeitraum nicht. Ein geplanter, aber verpasster oder übersprungener Tag beendet sie. Dasselbe gilt für die Serie *Alle Dailys*.
+- **Aus der Statistik:** Unter *Wiederkehrende Aufgaben* steht beim Darüberfahren **Als Daily anlegen** – das legt eine Routine mit Titel, Kategorie und Dauer (gemessen, sonst geschätzt) an und öffnet sie, damit du die Wochentage wählst. Die erste Aufgabe dazu erscheint sofort heute.
 - Abhaken gilt nur für diesen einen Tag.
 - **Verpasste Daily Aufgaben** (am Tag nicht erledigt) werden beim Tageswechsel entfernt und nie nachgeholt. Erledigte bleiben in der Historie. Hattest du an einer verpassten Daily schon Zeit gemessen, bleibt diese Zeit in der Statistik erhalten.
 - **Vorlage ändern:** Klick auf das Etikett **↻ Daily** an einer Daily Aufgabe öffnet direkt ihre Vorlage.
 - **Löschen:** Eine gelöschte Daily Aufgabe wird nicht mehr erstellt, ihr Verlauf (Quote, Serien) bleibt aber in der Statistik – dort mit „gelöscht“ markiert.
 - Schalter = pausieren/aktivieren. Änderungen an einer Vorlage gelten ab morgen; die heutige Aufgabe bleibt, wie sie ist.
-- In zukünftigen Tagen der Wochenübersicht siehst du die Daily Aufgaben als gestrichelte Vorschau.
+- An zukünftigen Tagen der Wochenübersicht steht eine eingeklappte Zeile „↻ 3 Daily Aufgaben“ (nur die, die an diesem Wochentag dran sind) – ein Klick zeigt die Vorschau.
 
 ### Unerledigtes von früheren Tagen
 
@@ -131,6 +149,12 @@ Normale Aufgaben bleiben an ihrem Tag. In **Heute** erscheint oben dezent „Off
 | ⌘N | Neue Aufgabe |
 | ⌘1 – ⌘6 | Bereich wechseln (auch während du in einem Feld tippst – nichts geht verloren) |
 | ← / → | Vorheriger / nächster Tag (Wochenübersicht) |
+| ↑ / ↓ | Aufgabe wählen |
+| Leertaste | Gewählte Aufgabe abhaken |
+| ⌘→ | Gewählte Aufgabe auf morgen |
+| S | Gewählte Aufgabe starten / pausieren |
+| ⌫ | Gewählte Aufgabe löschen (mit Rückgängig) |
+| ⌥↑ / ⌥↓ | Gewählte Aufgabe in der Reihenfolge verschieben |
 | Enter | Aufgabe anlegen · Aufgabe auf-/zuklappen |
 | Esc | Eingabe, Vorschläge oder Menü schließen · Auswahl aufheben |
 | ⌘-Klick / ⇧-Klick | Aufgaben auswählen (einzeln / Bereich) |
@@ -143,7 +167,7 @@ Normale Aufgaben bleiben an ihrem Tag. In **Heute** erscheint oben dezent „Off
 Oben wählst du den Zeitraum (7 Tage bis Gesamt). Serien gelten immer über die gesamte Zeit:
 
 - **Aktuelle Serie:** Tage in Folge mit mindestens einer erledigten Aufgabe (ein noch laufender heutiger Tag unterbricht sie nicht).
-- **Perfekte Tage:** alles Geplante erledigt – nichts übersprungen, nichts verschoben, keine Daily verpasst. **Alle Dailys:** jede Daily Aufgabe erledigt.
+- **Perfekte Tage:** alles Geplante erledigt – nichts übersprungen, nichts verschoben, keine Daily verpasst. **Alle Dailys:** jede Daily Aufgabe erledigt – die Serie zählt nur Tage, an denen Dailys geplant waren.
 - **Erfüllungsquote:** erledigt ÷ geplant über abgeschlossene Tage. Geplant = Aufgaben des Tages + verpasste Dailys + von dort weg verschobene Aufgaben; Übersprungenes und Verschobenes zählen also als nicht geschafft.
 - **Übersprungen & verschoben:** wie viel übersprungen und verschoben wurde, Anteil am Geplanten, wie viel Verschobenes später doch erledigt wurde, Gründe fürs Überspringen, Kategorien und die am häufigsten nicht gemachten Aufgaben. Verlauf und Wochentage zeigen *erledigt · übersprungen/verschoben · offen geblieben* getrennt (Details im Tooltip), die Daily-Tabelle nennt bewusst ausgelassene Tage.
 - **Stimmung:** Durchschnitt, Verteilung und deine Erfüllungsquote an guten im Vergleich zu schlechten Tagen.
@@ -158,7 +182,7 @@ Oben wählst du den Zeitraum (7 Tage bis Gesamt). Serien gelten immer über die 
 - **Kategorien:** als Summe oder (Umschalter *Verlauf*) gestapelt über die Zeit – so siehst du, wie sich deine Schwerpunkte verschieben.
 - **Stimmung im letzten Jahr:** ein Kalender mit einem Feld pro Tag (warm = schlecht, grau = okay, blau = gut).
 - **Wie lange Offenes schon wartet:** offene allgemeine und liegen gebliebene Aufgaben nach Alter (bis 1 Woche, 1–4 Wochen, 1–3 Monate, über 3 Monate).
-- Dazu: Verlauf, Aktivitätskalender der letzten 12 Monate, Belastung je Wochentag, Tageszeit beim Abhaken, Kategorien, Schwierigkeit, Quote, Serie und Ø Zeit (mit Trend) je Daily Aufgabe und ein Ausblick auf die nächsten 14 Tage. Über jede Säule fahren zeigt die genauen Werte.
+- Dazu: Verlauf, Aktivitätskalender der letzten 12 Monate, Belastung je Wochentag, Tageszeit beim Abhaken, Kategorien, Schwierigkeit (1–5), Quote, Serie (über die geplanten Tage) und Ø Zeit (mit Trend) je Daily Aufgabe und ein Ausblick auf die nächsten 14 Tage. Über jede Säule fahren zeigt die genauen Werte.
 
 **Erkenntnisse:** Ganz oben steht der *Fakt des Tages* – jeden Tag ein anderer, bevorzugt einer, den du länger nicht gesehen hast. *Neuer Fakt* zeigt sofort den nächsten, *Alle Erkenntnisse anzeigen* listet alles, was Dailo erkennt, nach Themen (Rhythmus, Planung, Routinen, Entwicklung, Aufwand, Kategorien, Rekorde, Gewohnheiten, Übersprungen & verschoben, Stimmung, Zeit & Fokus); neu erkannte sind markiert. Beispiele: „Lange Aufgaben überspringst du dreimal so oft“, „Meistens fehlt die Zeit“, „Am häufigsten aufgeschoben: Bericht schreiben“, „Aufgeschoben ist nicht aufgehoben“ (wie viel Verschobenes du später erledigst), „Freitags schiebst du am meisten auf“, „Gute Tage, starke Tage“, „Mit Sport geht's dir besser“, „Volle Tage drücken die Stimmung“, „Du brauchst 1,3× so lange wie geschätzt“, „Schweres unterschätzt du“, „Deine Kernzeit: 9–12 Uhr“, „Unterbrechen kostet Zeit“, „Du nimmst dir oft zu viel vor“, „Gym ist wieder dran“, „Gym dauert gemessen 1,5 Stunden statt 1 Stunde“, „Deine Tageskapazität: ≈ 3 Stunden“ oder „Deine Liste wächst“. Grundlage sind rund 95 feste Rechenregeln (`src/lib/insights.ts`), die nur dann etwas sagen, wenn genug Daten vorliegen und der Effekt deutlich ist. Keine KI, kein Internet – alles wird beim Öffnen der Statistik lokal berechnet. Gespeichert werden dafür keine zusätzlichen Daten, nur welche Kennungen (z. B. `rhythmus.chronotyp`) schon angezeigt wurden.
 
@@ -212,6 +236,7 @@ npm run dev:web -- --demo                                #   … frisch mit ~4 M
 npm run tauri build -- --target universal-apple-darwin   # .app + .dmg (Apple-Chip + Intel)
 npm run test:rust && npm test                            # Backend- und Frontend-Tests
 npm run build && npm run test:e2e                        # UI-Tests (WebKit, Screenshots → screenshots/)
+ONLY="Tastatur" npm run test:e2e                         #   … nur Szenarien, deren Name das enthält
 npm run build && npm run screenshots                     # README-Screenshots aus Demo-Daten
 ```
 
@@ -233,7 +258,7 @@ src/
   components/  Aufgabenzeile, Listen, Wochenleiste, Ziel-Auswahl, Diagramme, Menüs, Dialoge
   views/       Heute, Woche, Allgemein, Daily, Statistik, Einstellungen
 scripts/
-  e2e.mjs, readme-screenshots.mjs, dev-web.mjs   UI-Tests, Screenshots, Browser-Vorschau
+  e2e.mjs, readme-screenshots.mjs, dev-web.mjs   UI-Tests (unabhängige Szenarien), Screenshots, Browser-Vorschau
   test-backend.mjs   startet den Test-Server, Demo-Daten, Hilfen für die Uhr
 ```
 

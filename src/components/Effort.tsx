@@ -2,8 +2,10 @@ import { Clock, Gauge } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSaveOnLeave } from "../lib/store";
 
+/** Schwierigkeit in 5 Stufen */
+export const DIFFICULTY_LABELS = ["sehr leicht", "leicht", "mittel", "schwer", "sehr schwer"];
 export function difficultyLabel(n: number): string {
-  return n <= 3 ? "leicht" : n <= 6 ? "mittel" : n <= 8 ? "schwer" : "sehr schwer";
+  return DIFFICULTY_LABELS[Math.min(5, Math.max(1, n)) - 1];
 }
 
 /** „30 min“, „1 h“, „1 h 30“ */
@@ -27,7 +29,7 @@ export function EffortMeta({ difficulty, durationMin }: { difficulty: number | n
         </span>
       )}
       {difficulty !== null && (
-        <span className="tabular inline-flex items-center gap-1" title={`Schwierigkeit ${difficulty} von 10 (${difficultyLabel(difficulty)})`}>
+        <span className="tabular inline-flex items-center gap-1" title={`Schwierigkeit ${difficulty} von 5 (${difficultyLabel(difficulty)})`}>
           <Gauge size={12} />
           {difficulty}
         </span>
@@ -43,7 +45,7 @@ interface Props {
   onDuration: (v: number | null) => void;
 }
 
-/** Schwierigkeit (1–10) und geschätzte Dauer – beides optional. */
+/** Schwierigkeit (1–5) und geschätzte Dauer – beides optional. */
 export function EffortFields({ difficulty, durationMin, onDifficulty, onDuration }: Props) {
   const [hover, setHover] = useState<number | null>(null);
   const shown = hover ?? difficulty;
@@ -61,11 +63,11 @@ export function EffortFields({ difficulty, durationMin, onDifficulty, onDuration
   });
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <span className="w-[86px] shrink-0 text-[12px] text-ink-2">Schwierigkeit</span>
-        <div className="flex items-center gap-[3px]" role="radiogroup" aria-label="Schwierigkeit 1 bis 10" onMouseLeave={() => setHover(null)}>
-          {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => {
+        <div className="flex items-center gap-[3px]" role="radiogroup" aria-label="Schwierigkeit 1 bis 5" onMouseLeave={() => setHover(null)}>
+          {[1, 2, 3, 4, 5].map((n) => {
             const on = shown !== null && n <= shown;
             return (
               <button
@@ -77,10 +79,10 @@ export function EffortFields({ difficulty, durationMin, onDifficulty, onDuration
                 title={difficulty === n ? "Zum Entfernen erneut klicken" : `${n} – ${difficultyLabel(n)}`}
                 onMouseEnter={() => setHover(n)}
                 onClick={() => onDifficulty(difficulty === n ? null : n)}
-                className={`tabular grid h-6 w-[22px] place-items-center rounded-[5px] text-[10.5px] font-medium transition-colors duration-100 ${
+                className={`tabular grid h-6 w-[30px] place-items-center rounded-[5px] text-[11px] font-medium transition-colors duration-100 ${
                   on ? "text-white" : "bg-surface-2 text-ink-3 hover:text-ink-2"
                 }`}
-                style={on ? { background: `color-mix(in srgb, var(--accent) ${45 + n * 5.5}%, var(--surface-2))` } : undefined}
+                style={on ? { background: `color-mix(in srgb, var(--accent) ${45 + n * 11}%, var(--surface-2))` } : undefined}
               >
                 {n}
               </button>

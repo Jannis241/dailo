@@ -81,6 +81,11 @@ pub struct TaskPreset {
     pub date: Option<String>,
     /// wie oft es Aufgaben mit diesem Titel gibt
     pub uses: i64,
+    /// Ø gemessene Dauer der letzten (bis zu 5) erledigten Male mit Zeitmessung,
+    /// auf 5 Minuten gerundet – erst ab 2 gemessenen Malen
+    pub measured_min: Option<i64>,
+    /// über wie viele gemessene Male gemittelt wurde
+    pub measured_count: i64,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -108,6 +113,8 @@ pub struct Template {
     pub duration_min: Option<i64>,
     /// gelöscht – nur noch für Statistik und Erkenntnisse vorhanden
     pub deleted: bool,
+    /// Wochentage als Bitmaske: Bit 0 = Montag … Bit 6 = Sonntag (127 = jeden Tag)
+    pub weekdays: i64,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -120,6 +127,8 @@ pub struct DaySummary {
     pub skipped: i64,
     /// Tagesnotiz oder Stimmung vorhanden
     pub has_note: bool,
+    /// geschätzte Minuten der nicht übersprungenen Aufgaben (erledigt oder offen)
+    pub minutes_planned: i64,
 }
 
 /// Eine Aufgabe, die von diesem Tag weg verschoben wurde (zählt dort als nicht geschafft).
@@ -296,6 +305,17 @@ pub struct FactTask {
     pub notes: bool,
     /// verpasste Daily mit gemessener Zeit (ausgeblendet, zählt als verpasst)
     pub missed: bool,
+}
+
+/// Wie lange Aufgaben im Verhältnis zur Schätzung typischerweise dauern.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS), ts(export))]
+pub struct EstimateFactor {
+    /// Median aus gemessener Zeit ÷ geschätzter Dauer (1,3 = 30 % länger)
+    pub factor: f64,
+    /// aus wie vielen erledigten Aufgaben
+    pub n: i64,
 }
 
 /// Zähler der Seitenleiste.

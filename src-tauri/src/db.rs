@@ -8,7 +8,7 @@ use crate::error::{AppError, AppResult};
 use rusqlite::Connection;
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i32 = 7;
+pub const SCHEMA_VERSION: i32 = 8;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE categories (
@@ -163,6 +163,15 @@ ALTER TABLE work_sessions ADD COLUMN day TEXT;
 
 /// Bestehende Nachträge: Tag der Aufgabe, wenn er vor dem Eintragen lag, sonst
 /// der Tag des Eintragens (also nie in der Zukunft).
+/// Version 8 (Dailo 1.5):
+/// - Daily Aufgaben an festen Wochentagen: Bitmaske, Bit 0 = Montag … Bit 6 = Sonntag (127 = jeden Tag).
+/// - Schwierigkeit in 5 statt 10 Stufen: aufgerundet halbiert (1–2 → 1, 3–4 → 2, 5–6 → 3, 7–8 → 4, 9–10 → 5).
+const MIGRATION_V8: &str = r#"
+ALTER TABLE daily_templates ADD COLUMN weekdays INTEGER NOT NULL DEFAULT 127;
+UPDATE tasks SET difficulty = (difficulty + 1) / 2 WHERE difficulty IS NOT NULL;
+UPDATE daily_templates SET difficulty = (difficulty + 1) / 2 WHERE difficulty IS NOT NULL;
+"#;
+
 pub const BACKFILL_V7: &str = r#"
 UPDATE work_sessions SET day = COALESCE(
     (SELECT CASE WHEN t.date IS NOT NULL AND t.date < date(work_sessions.started_at, 'localtime')
@@ -266,7 +275,10 @@ pub fn migrate(conn: &mut Connection) -> AppResult<()> {
         tx.execute_batch(MIGRATION_V7)?;
         tx.execute_batch(BACKFILL_V7)?;
     }
-    // Künftige Migrationen:  if version < 8 { tx.execute_batch(MIGRATION_V8)?; }
+    if version < 8 {
+        tx.execute_batch(MIGRATION_V8)?;
+    }
+    // Künftige Migrationen:  if version < 9 { tx.execute_batch(MIGRATION_V9)?; }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
     Ok(())
@@ -291,4 +303,36 @@ fn seed_defaults(conn: &Connection) -> AppResult<()> {
         "INSERT INTO settings (key, value) VALUES ('theme', 'system'), ('accent', 'violet');",
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Version 7 → 8: Wochentage „jeden Tag“, Schwierigkeit aufgerundet halbiert – nichts geht verloren.
+    #[test]
+    fn migration_v8_weekdays_and_five_difficulty_levels() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        for m in [MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V6, MIGRATION_V7, BACKFILL_V7] {
+            conn.execute_batch(m).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO daily_templates (title, created_at, updated_at, difficulty) VALUES ('Sport', 'x', 'x', 7);
+             INSERT INTO tasks (title, date, position, kind, created_at, updated_at, difficulty) VALUES
+               ('a', '2026-11-18', 0, 'manual', 'x', 'x', 1), ('b', '2026-11-18', 1, 'manual', 'x', 'x', 2),
+               ('c', '2026-11-18', 2, 'manual', 'x', 'x', 7), ('d', '2026-11-18', 3, 'manual', 'x', 'x', 10),
+               ('e', '2026-11-18', 4, 'manual', 'x', 'x', NULL);",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 7).unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), SCHEMA_VERSION);
+        let (weekdays, diff): (i64, i64) =
+            conn.query_row("SELECT weekdays, difficulty FROM daily_templates", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((weekdays, diff), (127, 4));
+        let mut stmt = conn.prepare("SELECT difficulty FROM tasks ORDER BY title").unwrap();
+        let got: Vec<Option<i64>> = stmt.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(got, vec![Some(1), Some(1), Some(4), Some(5), None]);
+    }
 }

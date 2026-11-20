@@ -155,7 +155,7 @@ export function demoSql(today, span = 125) {
   const routines = ["Supplemente nehmen", "Sport machen", "Lesen", "Zimmer aufräumen"];
   const tplIds = routines.map((title, i) => {
     const tid = nextId();
-    templates.push({ id: tid, title, categoryId: [2, 3, 2, 2][i], position: i, difficulty: [1, 6, 3, 2][i], durationMin: [2, 45, 30, 15][i] });
+    templates.push({ id: tid, title, categoryId: [2, 3, 2, 2][i], position: i, difficulty: [1, 3, 2, 1][i], durationMin: [2, 45, 30, 15][i] });
     return tid;
   });
   const titles = ["Mathe lernen", "Englisch Vokabeln", "Physik Protokoll", "Einkaufen", "Wäsche waschen", "Projekt planen",
@@ -184,13 +184,13 @@ export function demoSql(today, span = 125) {
     });
     const n = Math.round((2 + rnd() * 4) * busy);
     for (let k = 0; k < n; k++) {
-      const difficulty = rnd() < 0.8 ? 1 + Math.floor(rnd() * 10) : null;
+      const difficulty = rnd() < 0.8 ? 1 + Math.floor(rnd() * 5) : null;
       const durationMin = rnd() < 0.8 ? [15, 30, 45, 60, 90, 120][Math.floor(rnd() * 6)] : null;
       // realistischer: viel geplant, schwer oder lang → seltener geschafft
       const load = n > 7 ? 0.8 : 1;
-      const p = diligence * load * (difficulty && difficulty >= 8 ? 0.75 : 1) * (durationMin && durationMin >= 90 ? 0.85 : 1);
+      const p = diligence * load * (difficulty && difficulty >= 4 ? 0.75 : 1) * (durationMin && durationMin >= 90 ? 0.85 : 1);
       const done = rnd() < p;
-      const h = difficulty && difficulty >= 7 ? 9 + Math.floor(rnd() * 4) : 11 + Math.floor(rnd() * 10);
+      const h = difficulty && difficulty >= 4 ? 9 + Math.floor(rnd() * 4) : 11 + Math.floor(rnd() * 10);
       const title = titles[Math.floor(rnd() * titles.length)];
       const ahead = rnd() < 0.45 ? 1 + Math.floor(rnd() * 4) : 0;
       const tid = nextId();
@@ -202,13 +202,13 @@ export function demoSql(today, span = 125) {
         position: k, kind: "manual", templateId: null, deleted: done ? false : rnd() < 0.96, difficulty, durationMin,
       };
       // Nicht Geschafftes wird öfter bewusst übersprungen – lange/schwere Aufgaben und die Wäsche besonders
-      const skipP = title === "Wäsche waschen" ? 0.85 : 0.35 + (durationMin && durationMin >= 90 ? 0.25 : 0) + (difficulty && difficulty >= 8 ? 0.15 : 0);
+      const skipP = title === "Wäsche waschen" ? 0.85 : 0.35 + (durationMin && durationMin >= 90 ? 0.25 : 0) + (difficulty && difficulty >= 4 ? 0.15 : 0);
       if (!done && rnd2() < skipP) {
         const why = rnd2();
         Object.assign(r, {
           deleted: false, skippedAt: skipStamp(date),
           skipReason: durationMin && durationMin >= 90 && why < 0.7 ? "time"
-            : difficulty && difficulty >= 8 && why < 0.6 ? "motivation"
+            : difficulty && difficulty >= 4 && why < 0.6 ? "motivation"
             : why < 0.3 ? "time" : why < 0.55 ? "obsolete" : why < 0.75 ? "motivation" : why < 0.82 ? "other" : null,
         });
       } else if (!done && rnd3() < (title === "Bericht schreiben" ? 0.9 : 0.5) && i > 1) {
@@ -246,7 +246,7 @@ export function demoSql(today, span = 125) {
     const n = i === 0 ? 0 : Math.floor(rnd() * (i < 7 ? 4 : 2));
     for (let k = 0; k < n; k++)
       tasks.push({ id: nextId(), title: titles[Math.floor(rnd() * titles.length)], notes: "", categoryId: 1 + Math.floor(rnd() * 5),
-        date, done: false, position: k, kind: "manual", templateId: null, difficulty: 1 + Math.floor(rnd() * 10), durationMin: [30, 45, 60][Math.floor(rnd() * 3)] });
+        date, done: false, position: k, kind: "manual", templateId: null, difficulty: 1 + Math.floor(rnd() * 5), durationMin: [30, 45, 60][Math.floor(rnd() * 3)] });
   }
   const live = tasks.filter((r) => !r.deleted);
   const liveIds = new Set(live.map((r) => r.id));
@@ -260,7 +260,7 @@ export function demoSql(today, span = 125) {
     const age = r.date ? -diffDays(t, r.date) / span : 0;
     const factor = r.kind === "daily"
       ? (r.title === "Lesen" ? 0.8 + 0.6 * (1 - age) : 0.95) + (rnd4() - 0.5) * 0.3
-      : 1.1 + ((r.difficulty ?? 5) - 5) * 0.08 + (r.categoryId === 1 ? 0.3 : 0) + (rnd4() - 0.5) * 0.6;
+      : 1.1 + ((r.difficulty ?? 3) - 3) * 0.16 + (r.categoryId === 1 ? 0.3 : 0) + (rnd4() - 0.5) * 0.6;
     let left = Math.max(2, Math.round(base * factor)) * 60;
     let end = new Date(r.doneAt).getTime();
     const parts = left > 50 * 60 && rnd4() < 0.7 ? 2 : 1;

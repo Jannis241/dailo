@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowRight, ChevronDown, History, NotebookPen, SkipForward } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
+import { DayCloseButton } from "../components/DayClose";
 import { DragBoard } from "../components/DragBoard";
 import { Page, ViewHeader } from "../components/Layout";
 import { ProgressRing } from "../components/ProgressRing";
@@ -24,14 +25,17 @@ export function TodayView() {
               eyebrow={d}
               title={m}
               right={
-                tasks.length + postponed.length > 0 && (
-                  <ProgressRing
-                    done={tasks.filter((t) => t.done).length}
-                    skipped={tasks.filter((t) => t.skipped).length}
-                    postponed={postponed.length}
-                    total={tasks.length}
-                  />
-                )
+                <div className="flex items-center gap-4">
+                  <DayCloseButton tasks={tasks} />
+                  {tasks.length + postponed.length > 0 && (
+                    <ProgressRing
+                      done={tasks.filter((t) => t.done).length}
+                      skipped={tasks.filter((t) => t.skipped).length}
+                      postponed={postponed.length}
+                      total={tasks.length}
+                    />
+                  )}
+                </div>
               }
             />
           )}
@@ -101,7 +105,7 @@ function Overdue({ today }: { today: string }) {
   };
 
   return (
-    <section className="mb-5 rounded-xl border border-line bg-surface-2/60">
+    <section className="mb-4 rounded-xl border border-line bg-surface-2/60">
       <div className="flex items-center gap-2 py-1.5 pl-2 pr-1.5">
         <button
           type="button"

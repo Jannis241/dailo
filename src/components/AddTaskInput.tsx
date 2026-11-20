@@ -1,4 +1,4 @@
-import { CornerDownLeft, History, Plus, Tag } from "lucide-react";
+import { Clock, CornerDownLeft, History, Plus, Tag } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../lib/api";
@@ -7,7 +7,7 @@ import { matchPresets, presetCategory } from "../lib/presets";
 import { useStore } from "../lib/store";
 import type { TaskPreset } from "../lib/types";
 import { CategoryDot, CategoryLabel, CategoryMenuList } from "./CategoryPicker";
-import { EffortMeta } from "./Effort";
+import { EffortMeta, formatDuration } from "./Effort";
 import { Popover } from "./Popover";
 
 /** Von einer früheren gleichnamigen Aufgabe übernommene Werte. */
@@ -26,10 +26,12 @@ interface Props {
    * Dauer, Kategorie und Schwierigkeit lassen sich so übernehmen.
    */
   suggest?: boolean;
+  /** schmale, zurückhaltende Zeile (Wochenliste) */
+  compact?: boolean;
 }
 
 /** Schnelleingabe: Titel tippen, Enter – fertig. Optional mit Kategorie. */
-export function AddTaskInput({ placeholder, onSubmit, autoFocusSignal = true, suggest = false }: Props) {
+export function AddTaskInput({ placeholder, onSubmit, autoFocusSignal = true, suggest = false, compact = false }: Props) {
   const [value, setValue] = useState("");
   const categoryId = useStore((s) => s.newTaskCategory);
   const setCategoryId = useStore((s) => s.setNewTaskCategory);
@@ -74,12 +76,19 @@ export function AddTaskInput({ placeholder, onSubmit, autoFocusSignal = true, su
     if (v) create(v, categoryId);
   };
   const applyPreset = (p: TaskPreset) =>
-    create(p.title, presetCategory(p, categoryId), { difficulty: p.difficulty, durationMin: p.durationMin });
+    // gemessen schlägt geschätzt: Ø der letzten gemessenen Male, sonst die letzte Schätzung
+    create(p.title, presetCategory(p, categoryId), { difficulty: p.difficulty, durationMin: p.measuredMin ?? p.durationMin });
 
   return (
-    <div className="relative mb-4">
-      <div className="group/add flex h-11 items-center gap-2.5 rounded-xl border border-line bg-surface/70 pl-3.5 pr-1.5 transition-[border-color,background-color,box-shadow] focus-within:border-accent/45 focus-within:bg-surface focus-within:shadow-[0_0_0_3px_var(--accent-softer)] hover:bg-surface">
-        <Plus size={18} className="shrink-0 text-ink-3 transition-colors group-focus-within/add:text-accent" />
+    <div className={compact ? "relative" : "relative mb-4"}>
+      <div
+        className={`group/add flex items-center gap-2.5 border pr-1.5 transition-[border-color,background-color,box-shadow] focus-within:border-accent/45 focus-within:bg-surface focus-within:shadow-[0_0_0_3px_var(--accent-softer)] ${
+          compact
+            ? "h-9 rounded-lg border-transparent pl-3.5 hover:bg-surface/70"
+            : "h-11 rounded-xl border-line bg-surface/70 pl-3.5 hover:bg-surface"
+        }`}
+      >
+        <Plus size={compact ? 16 : 18} className="mx-px shrink-0 text-ink-3 transition-colors group-focus-within/add:text-accent" />
         <input
           ref={input}
           value={value}
@@ -120,7 +129,7 @@ export function AddTaskInput({ placeholder, onSubmit, autoFocusSignal = true, su
           aria-expanded={suggest ? matches.length > 0 : undefined}
           aria-controls={suggest ? listId : undefined}
           aria-activedescendant={selected >= 0 ? `${listId}-${selected}` : undefined}
-          className="h-full min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-3"
+          className={`h-full min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-3 ${compact ? "text-[13.5px]" : "text-[14px]"}`}
         />
         {value.trim() && (
           <span className="hidden items-center gap-1 text-[11px] text-ink-3 sm:inline-flex">
@@ -133,9 +142,9 @@ export function AddTaskInput({ placeholder, onSubmit, autoFocusSignal = true, su
           onClick={() => setPickOpen((o) => !o)}
           aria-label="Kategorie für neue Aufgabe"
           title="Kategorie für neue Aufgaben"
-          className={`inline-flex h-8 max-w-[160px] items-center gap-1.5 rounded-lg px-2 text-[12px] transition-colors hover:bg-surface-2 ${
+          className={`inline-flex max-w-[160px] items-center gap-1.5 rounded-lg px-2 text-[12px] transition hover:bg-surface-2 ${
             category ? "text-ink-2" : "text-ink-3"
-          }`}
+          } ${compact ? `h-7 ${category ? "" : "opacity-0 focus-visible:opacity-100 group-focus-within/add:opacity-100 group-hover/add:opacity-100"}` : "h-8"}`}
         >
           {category ? (
             <>
@@ -212,7 +221,22 @@ function SuggestionRow({
       <span className="min-w-0 flex-1 truncate font-medium text-ink">{preset.title}</span>
       <span className="flex shrink-0 items-center gap-3 text-[12px] text-ink-3">
         {category && <CategoryLabel category={category} />}
-        <EffortMeta difficulty={preset.difficulty} durationMin={preset.durationMin} />
+        {preset.measuredMin !== null ? (
+          <>
+            <span
+              className="tabular inline-flex items-center gap-1 text-ink-2"
+              title={`Durchschnitt der letzten ${preset.measuredCount} Male mit Zeitmessung${
+                preset.durationMin !== null ? ` – geschätzt hattest du zuletzt ${formatDuration(preset.durationMin)}` : ""
+              }. Ändern kannst du die Dauer danach wie immer in der Aufgabe.`}
+            >
+              <Clock size={12} />
+              {formatDuration(preset.measuredMin)} · Ø gemessen ({preset.measuredCount}×)
+            </span>
+            <EffortMeta difficulty={preset.difficulty} durationMin={null} />
+          </>
+        ) : (
+          <EffortMeta difficulty={preset.difficulty} durationMin={preset.durationMin} />
+        )}
         {preset.date && (
           <span className="hidden md:inline" title={`${preset.uses}× angelegt`}>
             zuletzt {formatRelativeInline(preset.date, today)}

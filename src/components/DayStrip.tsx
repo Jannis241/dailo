@@ -1,8 +1,10 @@
 import { useDndContext, useDroppable } from "@dnd-kit/core";
-import { CalendarDays, ChevronLeft, ChevronRight, Inbox, NotebookPen } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Gauge, Inbox, NotebookPen } from "lucide-react";
 import { motion } from "motion/react";
-import { useRef, useState } from "react";
-import { dayOfMonth, monthShort, range, weekdayShort } from "../lib/dates";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { capacityFor, overCapacity } from "../lib/analyses";
+import { api } from "../lib/api";
+import { addDays, dayOfMonth, monthShort, range, weekdayShort } from "../lib/dates";
 import type { DaySummary, Task } from "../lib/types";
 import { DatePicker } from "./DatePicker";
 import { DAY_PREFIX, GENERAL_TARGET } from "./DragBoard";
@@ -21,10 +23,37 @@ interface Props {
   compact?: boolean;
   /** Feld „Allgemein“ hinter den Tagen (Klick öffnet Allgemein, Ablegen legt dort ab) */
   onOpenGeneral?: () => void;
+  /** Tage, für die deutlich mehr geplant ist als sonst geschafft (kleine Markierung) */
+  overplanned?: Set<string>;
+}
+
+/**
+ * Heute und künftige Tage, an denen deutlich mehr geplant ist, als du an diesem
+ * Wochentag typischerweise schaffst (laut deinen Schätzungen – wie „mehr als sonst“).
+ * Die erledigten Minuten der letzten 12 Wochen werden einmal pro Tag geladen.
+ */
+export function useOverplanned(summaries: Map<string, DaySummary>, today: string): Set<string> {
+  const [done, setDone] = useState<Map<string, number> | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api
+      .doneMinutes(addDays(today, -84), addDays(today, -1))
+      .then((rows) => alive && setDone(new Map(rows.map((r) => [r.date, r.minutes]))))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [today]);
+  return useMemo(() => {
+    const out = new Set<string>();
+    if (!done) return out;
+    for (const [d, s] of summaries) if (d >= today && overCapacity(s.minutesPlanned, capacityFor(done, d, today))) out.add(d);
+    return out;
+  }, [done, summaries, today]);
 }
 
 /** Horizontale Leiste mit 7 Tagen. Jede Zelle nimmt per Drag & Drop Aufgaben an. */
-export function DayStrip({ start, today, selected, summaries, onSelect, onShift, onJump, dropHint, compact, onOpenGeneral }: Props) {
+export function DayStrip({ start, today, selected, summaries, onSelect, onShift, onJump, dropHint, compact, onOpenGeneral, overplanned }: Props) {
   const days = range(start, 7);
   const [pickOpen, setPickOpen] = useState(false);
   const pickBtn = useRef<HTMLButtonElement>(null);
@@ -52,6 +81,7 @@ export function DayStrip({ start, today, selected, summaries, onSelect, onShift,
             onSelect={onSelect}
             dragging={dragging}
             compact={compact}
+            overplanned={!!overplanned?.has(d)}
           />
         ))}
       </div>
@@ -139,8 +169,9 @@ function GeneralCell({ dragging, onOpen, compact }: { dragging?: Task; onOpen: (
 }
 
 function DayCell({
-  date, today, selected, summary, onSelect, dragging, compact, showMonth,
+  date, today, selected, summary, onSelect, dragging, compact, showMonth, overplanned,
 }: {
+  overplanned: boolean;
   date: string;
   showMonth: boolean;
   today: string;
@@ -165,7 +196,7 @@ function DayCell({
       type="button"
       onClick={() => onSelect(date)}
       aria-pressed={selected}
-      aria-label={`${weekdayShort(date)} ${dayOfMonth(date)}. ${monthShort(date)}${total ? `, ${open} offen` : ""}${summary?.hasNote ? ", mit Notiz" : ""}`}
+      aria-label={`${weekdayShort(date)} ${dayOfMonth(date)}. ${monthShort(date)}${total ? `, ${open} offen` : ""}${summary?.hasNote ? ", mit Notiz" : ""}${overplanned ? ", mehr geplant als sonst" : ""}`}
       className={`relative flex min-w-0 flex-col items-center justify-center rounded-xl border transition-[background-color,border-color,transform,box-shadow] duration-150 ${
         compact ? "h-[62px]" : "h-[74px]"
       } ${
@@ -184,6 +215,11 @@ function DayCell({
           className="absolute inset-0 rounded-xl ring-1 ring-accent/35"
           transition={{ duration: 0.22, ease: [0.25, 0.8, 0.3, 1] }}
         />
+      )}
+      {overplanned && (
+        <span title="Mehr geplant, als du an diesem Wochentag sonst schaffst" className="absolute left-1.5 top-1.5" data-testid="overplanned-marker">
+          <Gauge size={compact ? 9 : 10} strokeWidth={2.2} aria-hidden style={{ color: "var(--cat-orange)" }} />
+        </span>
       )}
       {summary?.hasNote && (
         <NotebookPen

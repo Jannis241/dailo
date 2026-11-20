@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  EstimateFactor,
   BackupInfo, DayMinutes, FactWork, InsightData, Stats, Category, DataInfo, DaySummary, InitInfo, DayNote, Postponed, SkipReason, SortMode, Subtask, Task, TaskPreset, Template, TemplateSubtask,
 } from "./types";
 
@@ -64,6 +65,8 @@ export const api = {
   ) => call<Task>("create_task", { title, date, categoryId, difficulty: effort.difficulty, durationMin: effort.durationMin }),
   /** Werte früherer Aufgaben je Titel (neueste zuerst) – für Vorschläge beim Anlegen */
   taskPresets: () => call<TaskPreset[]>("task_presets"),
+  /** persönlicher Schätzfaktor (gemessen ÷ geschätzt, ab 8 Messungen) */
+  getEstimateFactor: () => call<EstimateFactor | null>("get_estimate_factor"),
   updateTaskTitle: (id: number, title: string) => call<void>("update_task_title", { id, title }),
   updateTaskNotes: (id: number, notes: string) => call<void>("update_task_notes", { id, notes }),
   setTaskCategory: (id: number, categoryId: number | null) => call<void>("set_task_category", { id, categoryId }),
@@ -91,6 +94,8 @@ export const api = {
   restorePostponed: (id: number, fromDate: string) => call<Task>("restore_postponed", { id, fromDate }),
   /** Aufgaben, die von diesem Tag weg verschoben wurden */
   listPostponed: (date: string) => call<Postponed[]>("list_postponed", { date }),
+  /** von wie vielen Tagen die Aufgabe schon weggeschoben wurde */
+  postponeCount: (id: number) => call<number>("postpone_count", { id }),
   getDayNote: (date: string) => call<DayNote | null>("get_day_note", { date }),
   setDayNoteText: (date: string, text: string) => call<void>("set_day_note_text", { date, text }),
   setDayMood: (date: string, mood: number | null) => call<void>("set_day_mood", { date, mood }),
@@ -114,6 +119,8 @@ export const api = {
   updateTemplateNotes: (id: number, notes: string) => call<void>("update_template_notes", { id, notes }),
   setTemplateCategory: (id: number, categoryId: number | null) => call<void>("set_template_category", { id, categoryId }),
   setTemplateActive: (id: number, active: boolean) => call<void>("set_template_active", { id, active }),
+  /** Wochentage als Bitmaske: Bit 0 = Montag … Bit 6 = Sonntag (127 = jeden Tag) */
+  setTemplateWeekdays: (id: number, weekdays: number) => call<void>("set_template_weekdays", { id, weekdays }),
   setTemplateDifficulty: (id: number, difficulty: number | null) =>
     call<void>("set_template_difficulty", { id, difficulty }),
   setTemplateDuration: (id: number, durationMin: number | null) =>

@@ -231,9 +231,9 @@ export function estimateSummary(rows: EstimateRow[]): EstimateSummary {
       .map(([categoryId, xs]) => ({ categoryId, n: xs.length, factor: median(xs)! }))
       .sort((a, b) => b.factor - a.factor),
     byDifficulty: [
-      { label: "Leicht (1–3)", rows: band(1, 3) },
-      { label: "Mittel (4–6)", rows: band(4, 6) },
-      { label: "Schwer (7–10)", rows: band(7, 10) },
+      { label: "Leicht (1–2)", rows: band(1, 2) },
+      { label: "Mittel (3)", rows: band(3, 3) },
+      { label: "Schwer (4–5)", rows: band(4, 5) },
     ].map((b) => ({ label: b.label, n: b.rows.length, factor: b.rows.length >= 3 ? median(b.rows.map((r) => r.ratio)) : null })),
     outliers: [...rows]
       .filter((r) => r.actualSec - r.estimateSec >= 15 * 60)

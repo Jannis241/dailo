@@ -9,7 +9,7 @@ import { attempt, useLive, useStore, useTextSaver } from "../lib/store";
  * Erinnerung für einen zukünftigen Tag. Speichert automatisch beim Tippen.
  * Die Stimmung lässt sich nur für heute und vergangene Tage festhalten.
  */
-export function DayNote({ date }: { date: string }) {
+export function DayNote({ date, embedded = false }: { date: string; embedded?: boolean }) {
   const today = useStore((s) => s.today);
   const note = useLive(() => api.getDayNote(date), [date]);
   const loaded = note !== undefined;
@@ -55,9 +55,13 @@ export function DayNote({ date }: { date: string }) {
   const setMood = (v: number) => attempt(() => api.setDayMood(date, mood === v ? null : v));
 
   return (
-    <section id="day-note" data-testid="day-note" className="mt-6 rounded-xl border border-line bg-surface px-4 pb-3 pt-3 shadow-card">
+    <section
+      id={embedded ? undefined : "day-note"}
+      data-testid={embedded ? "day-close-note" : "day-note"}
+      className={embedded ? "rounded-xl border border-line px-4 pb-3 pt-3" : "mt-6 rounded-xl border border-line bg-surface px-4 pb-3 pt-3 shadow-card"}
+    >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-        <label htmlFor={`day-note-${date}`} className="flex items-center gap-2 text-[13px] font-medium text-ink-2">
+        <label htmlFor={`day-note-${date}${embedded ? "-close" : ""}`} className="flex items-center gap-2 text-[13px] font-medium text-ink-2">
           <NotebookPen size={15} className="text-ink-3" />
           Notiz zum Tag
         </label>
@@ -90,7 +94,7 @@ export function DayNote({ date }: { date: string }) {
         )}
       </div>
       <textarea
-        id={`day-note-${date}`}
+        id={`day-note-${date}${embedded ? "-close" : ""}`}
         ref={ref}
         value={text}
         rows={3}

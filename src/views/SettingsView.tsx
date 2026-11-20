@@ -1,3 +1,4 @@
+import { useCloseHour } from "../components/DayClose";
 import { Check, Download, FolderOpen, HardDrive, Monitor, Moon, Plus, RotateCcw, ShieldCheck, Sun, Trash, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CategoryDot } from "../components/CategoryPicker";
@@ -94,8 +95,39 @@ function Appearance() {
             ))}
           </div>
         </div>
+        <DayCloseHour />
       </Card>
     </Section>
+  );
+}
+
+/** Ab wann „Tag abschließen“ in Heute angeboten wird. */
+function DayCloseHour() {
+  const hour = useCloseHour();
+  const setLocal = useStore((s) => s.setSettingLocal);
+  const change = (v: string) => {
+    setLocal("day_close_hour", v);
+    attempt(() => api.setSetting("day_close_hour", v));
+  };
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+      <span className="text-[13px]">
+        „Tag abschließen“ anbieten ab
+        <span className="block text-[12px] text-ink-3">Knopf oben in Heute – Offenes entscheiden, Stimmung und Notiz</span>
+      </span>
+      <select
+        value={String(hour)}
+        onChange={(e) => change(e.target.value)}
+        aria-label="„Tag abschließen“ anbieten ab"
+        className="h-8 rounded-lg border border-line bg-surface-2 px-2 text-[13px] text-ink outline-none focus:border-accent"
+      >
+        {[16, 17, 18, 19, 20, 21, 22, 23].map((h) => (
+          <option key={h} value={String(h)}>
+            {h} Uhr
+          </option>
+        ))}
+      </select>
+    </div>
   );
 }
 
@@ -596,7 +628,13 @@ function Shortcuts() {
     ["⌘ N", "Neue Aufgabe"],
     ["⌘ 1 – 6", "Bereiche wechseln"],
     ["← →", "Vorheriger / nächster Tag (Wochenübersicht)"],
+    ["↑ ↓", "Aufgabe wählen"],
+    ["Leertaste", "Gewählte Aufgabe abhaken"],
     ["Enter", "Aufgabe anlegen · Aufgabe auf-/zuklappen"],
+    ["⌘ →", "Gewählte Aufgabe auf morgen"],
+    ["S", "Gewählte Aufgabe starten / pausieren"],
+    ["⌫", "Gewählte Aufgabe löschen (mit Rückgängig)"],
+    ["⌥ ↑ ↓", "Gewählte Aufgabe in der Reihenfolge verschieben"],
     ["Esc", "Eingabe oder Menü schließen"],
   ];
   return (

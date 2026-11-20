@@ -1,7 +1,7 @@
 import { CalendarCheck2, Coffee } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { capacityFor, overCapacity, type Capacity } from "../lib/analyses";
-import { addDays } from "../lib/dates";
+import { addDays, onWeekday } from "../lib/dates";
 import { AddTaskInput } from "../components/AddTaskInput";
 import { DayNote } from "../components/DayNote";
 import { EmptyState } from "../components/Layout";
@@ -25,11 +25,13 @@ export function DayPanel({ date, header, between }: Props) {
   // Für zukünftige Tage: Vorschau der Daily Aufgaben, die dort automatisch entstehen
   const future = date > today;
   const templates = useLive(() => (future ? api.listTemplates() : Promise.resolve([])), [future]);
-  const previews = future ? (templates ?? []).filter((t) => t.active) : [];
+  const previews = future ? (templates ?? []).filter((t) => t.active && onWeekday(t.weekdays, date)) : [];
   const isPast = date < today;
   // gemessene Zeit dieses Tages (über alle Aufgaben) für „geschafft“ – zukünftige Tage haben keine
   const work = useLive(() => (date <= today ? api.workForDay(date) : Promise.resolve([])), [date, date <= today]);
   const capacity = useCapacity(date === today ? today : null);
+  // persönlicher Schätzfaktor – für die realistische Zeit (heute und künftige Tage)
+  const factor = useLive(() => (date >= today ? api.getEstimateFactor() : Promise.resolve(null)), [date >= today]);
   const plannedMin = (tasks ?? []).filter((t) => !t.skipped).reduce((s, t) => s + (t.durationMin ?? 0), 0);
 
   if (!tasks || !postponed) return <div className="min-h-[200px]" />;
@@ -51,6 +53,7 @@ export function DayPanel({ date, header, between }: Props) {
         doneKey="day"
         capacity={overCapacity(plannedMin, capacity) ? { plannedMin, capacity: capacity! } : undefined}
         day={{ date, work: work ?? [] }}
+        factor={factor}
         empty={
           isPast ? (
             <EmptyState icon={<Coffee size={20} />} title="Keine Aufgaben an diesem Tag" />

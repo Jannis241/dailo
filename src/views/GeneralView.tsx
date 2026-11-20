@@ -1,7 +1,7 @@
 import { Inbox } from "lucide-react";
 import { useMemo } from "react";
 import { AddTaskInput } from "../components/AddTaskInput";
-import { DayStrip } from "../components/DayStrip";
+import { DayStrip, useOverplanned } from "../components/DayStrip";
 import { DragBoard } from "../components/DragBoard";
 import { EmptyState, Page, ViewHeader } from "../components/Layout";
 import { TaskList } from "../components/TaskList";
@@ -17,6 +17,7 @@ export function GeneralView() {
   const tasks = useLive(() => api.listGeneral(), []);
   const summaries = useLive(() => api.daySummaries(today, addDays(today, 6)), [today]);
   const summaryMap = useMemo(() => new Map((summaries ?? []).map((s) => [s.date, s])), [summaries]);
+  const overplanned = useOverplanned(summaryMap, today);
 
   return (
     // allgemeine Aufgaben werden eingeplant: Kopie auf dem Tag, das Original bleibt (auch mit ⌥)
@@ -39,6 +40,7 @@ export function GeneralView() {
               setView("week");
             }}
             dropHint="Auf einen Tag ziehen, um eine Kopie dort einzuplanen"
+            overplanned={overplanned}
           />
         </div>
         <AddTaskInput

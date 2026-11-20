@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buckets, granularityFor, heatmap, isActive, isDailyPerfect, isPerfect, isoWeek, rangeStart, streak, summarize, weekdayProfile } from "./stats";
+import { buckets, granularityFor, hasDailies, heatmap, isActive, isDailyPerfect, isPerfect, isoWeek, rangeStart, streak, streakOver, summarize, weekdayProfile } from "./stats";
 import type { DayStat, Stats } from "./types";
 
 const day = (date: string, p: Partial<DayStat> = {}): DayStat => ({
@@ -141,5 +141,17 @@ describe("Verlauf", () => {
     expect(h[3][1]).toMatchObject({ done: 2, level: 4 });
     expect(h[3][6].future).toBe(true);
     expect(h[0][0].beforeStart).toBe(true);
+  });
+});
+
+describe("Serie über geplante Tage", () => {
+  const d = (date: string, dailyTotal: number, dailyDone: number, missed = 0) => day(date, { total: dailyTotal, done: dailyDone, dailyTotal, dailyDone, missed });
+  it("freie Tage unterbrechen die Daily-Serie nicht", () => {
+    const days = [d("2026-11-16", 1, 1), d("2026-11-17", 0, 0), d("2026-11-18", 1, 1), d("2026-11-19", 0, 0), d("2026-11-20", 1, 1)];
+    expect(streakOver(days, "2026-11-21", hasDailies, isDailyPerfect)).toEqual({ current: 3, best: 3 });
+  });
+  it("ein verpasster geplanter Tag beendet sie, ein heute noch offener nicht", () => {
+    const days = [d("2026-11-16", 1, 1), d("2026-11-18", 0, 0, 1), d("2026-11-20", 1, 1), d("2026-11-21", 1, 0)];
+    expect(streakOver(days, "2026-11-21", hasDailies, isDailyPerfect)).toEqual({ current: 1, best: 1 });
   });
 });

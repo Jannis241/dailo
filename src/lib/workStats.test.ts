@@ -77,9 +77,9 @@ describe("Arbeitszeit", () => {
 describe("Schätzung vs. Realität", () => {
   it("vergleicht nur Erledigtes mit Schätzung und Messung", () => {
     const tasks = [
-      task({ done: true, duration: 30, difficulty: 2, doneAt: "2026-11-18 10:00" }),
-      task({ done: true, duration: 30, difficulty: 8, doneAt: "2026-11-18 11:00" }),
-      task({ done: true, duration: 60, difficulty: 9, doneAt: "2026-11-18 12:00" }),
+      task({ done: true, duration: 30, difficulty: 1, doneAt: "2026-11-18 10:00" }),
+      task({ done: true, duration: 30, difficulty: 4, doneAt: "2026-11-18 11:00" }),
+      task({ done: true, duration: 60, difficulty: 5, doneAt: "2026-11-18 12:00" }),
       task({ done: false, duration: 30 }),
       task({ done: true, doneAt: "2026-11-18 13:00" }),
     ];
@@ -95,7 +95,7 @@ describe("Schätzung vs. Realität", () => {
     const s = estimateSummary(rows);
     expect(s.factor).toBe(1.5);
     expect(s.hitShare).toBeCloseTo(1 / 3);
-    expect(s.byDifficulty[2]).toEqual({ label: "Schwer (7–10)", n: 2, factor: null });
+    expect(s.byDifficulty[2]).toEqual({ label: "Schwer (4–5)", n: 2, factor: null });
     expect(s.outliers[0].task.id).toBe(tasks[1].id);
   });
 });

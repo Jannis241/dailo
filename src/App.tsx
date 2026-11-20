@@ -6,6 +6,7 @@ import { DialogHost } from "./components/Dialog";
 import { Logo, Sidebar } from "./components/Sidebar";
 import { ToastHost } from "./components/Toasts";
 import { SelectionBar } from "./components/SelectionBar";
+import { taskRows } from "./components/TaskItem";
 import { addDays } from "./lib/dates";
 import { useStore, type View } from "./lib/store";
 import { DailyView } from "./views/DailyView";
@@ -85,6 +86,22 @@ export default function App() {
       if (e.key === "Escape" && s.selectionAnchor !== null && !document.querySelector("[role=dialog],[role=alertdialog]")) {
         s.clearSelection();
         return;
+      }
+      // ↑/↓ ohne gewählte Aufgabe: erste bzw. letzte Aufgabe der Ansicht wählen
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !isTyping(e) && !e.metaKey && !e.altKey && !e.ctrlKey) {
+        const el = e.target as HTMLElement | null;
+        // nur, wenn gerade nichts in der Ansicht den Fokus hat (sonst gehören die Pfeile dem Element)
+        const free = !el || el === document.body || !el.closest?.("main");
+        if (free && !document.querySelector("[role=dialog],[role=alertdialog]")) {
+          const rows = taskRows();
+          const row = e.key === "ArrowDown" ? rows[0] : rows[rows.length - 1];
+          if (row) {
+            e.preventDefault();
+            row.focus();
+            row.scrollIntoView({ block: "nearest" });
+          }
+          return;
+        }
       }
       if (s.view === "week" && !isTyping(e) && !e.metaKey && !e.altKey && !e.ctrlKey) {
         if (e.key === "ArrowLeft" || e.key === "ArrowRight") {

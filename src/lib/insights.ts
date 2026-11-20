@@ -437,8 +437,10 @@ function dailyRecords(c: Ctx) {
     const doneDates = c.tasks.filter((t) => t.templateId === tpl.id && t.done && t.date && t.date < c.today).map((t) => t.date!);
     const missed = c.missedByTpl.get(tpl.id) ?? [];
     // bewusst übersprungene Tage zählen wie nicht geschafft
-    const skipped = c.tasks.filter((t) => t.templateId === tpl.id && t.skipped && t.date && t.date < c.today).length;
-    return { tpl, doneDates, missed, total: doneDates.length + missed.length + skipped };
+    const skippedDates = c.tasks.filter((t) => t.templateId === tpl.id && t.skipped && t.date && t.date < c.today).map((t) => t.date!);
+    // geplante Tage (Wochentage, Pausen zählen nicht) – für Serien
+    const plannedDates = [...new Set([...doneDates, ...missed, ...skippedDates])].sort();
+    return { tpl, doneDates, missed, plannedDates, total: doneDates.length + missed.length + skippedDates.length };
   });
 }
 
@@ -448,11 +450,11 @@ const dailyBestWorst: Rule = (c) => {
   const r = (x: (typeof recs)[number]) => x.doneDates.length / x.total;
   recs.sort((a, b) => r(b) - r(a));
   const out: Insight[] = [
-    { id: "routinen.zuverlaessigste", topic: "routinen", title: "Deine zuverlässigste Routine", text: `${q(recs[0].tpl.title)} schaffst du an ${pct(r(recs[0]))} der Tage – ${recs[0].doneDates.length} von ${recs[0].total} Mal.`, weight: clamp(r(recs[0])) },
+    { id: "routinen.zuverlaessigste", topic: "routinen", title: "Deine zuverlässigste Routine", text: `${q(recs[0].tpl.title)} schaffst du an ${pct(r(recs[0]))} der geplanten Tage – ${recs[0].doneDates.length} von ${recs[0].total} Mal.`, weight: clamp(r(recs[0])) },
   ];
   const w = recs[recs.length - 1];
   if (r(w) < 0.75)
-    out.push({ id: "routinen.schwaechste", topic: "routinen", title: "Die Routine mit Luft nach oben", text: `${q(w.tpl.title)} klappt an ${pct(r(w))} der Tage. Vielleicht passt sie besser an bestimmten Tagen oder in kleinerer Form?`, weight: clamp(0.4 + (0.75 - r(w))) });
+    out.push({ id: "routinen.schwaechste", topic: "routinen", title: "Die Routine mit Luft nach oben", text: `${q(w.tpl.title)} klappt an ${pct(r(w))} der geplanten Tage. Vielleicht passt sie besser an bestimmten Wochentagen oder in kleinerer Form?`, weight: clamp(0.4 + (0.75 - r(w))) });
   return out;
 };
 
@@ -520,7 +522,8 @@ const dailyOverall: Rule = (c) => {
   };
 };
 
-function longestRun(dates: string[]) {
+/** Längste Folge direkt aufeinanderfolgender Kalendertage */
+function longestCalendarRun(dates: string[]) {
   const s = [...new Set(dates)].sort();
   let best = { len: 0, from: "", to: "" };
   let run = 0;
@@ -536,15 +539,45 @@ function longestRun(dates: string[]) {
   return best;
 }
 
+/**
+ * Längste Folge erledigter geplanter Tage (nicht geplante Wochentage und Pausen
+ * unterbrechen sie nicht). `daily`: alle Tage der Folge liegen direkt hintereinander.
+ */
+function longestRun(planned: string[], done: string[]) {
+  const ok = new Set(done);
+  let best = { len: 0, from: "", to: "", daily: true };
+  let run = 0;
+  let from = "";
+  let daily = true;
+  planned.forEach((d, i) => {
+    if (!ok.has(d)) {
+      run = 0;
+      return;
+    }
+    if (run > 0) {
+      daily = daily && addDays(planned[i - 1], 1) === d;
+      run++;
+    } else {
+      run = 1;
+      from = d;
+      daily = true;
+    }
+    if (run > best.len) best = { len: run, from, to: d, daily };
+  });
+  return best;
+}
+
 const dailyLongestStreak: Rule = (c) => {
-  const recs = dailyRecords(c).map((r) => ({ ...r, run: longestRun(r.doneDates) })).filter((r) => r.run.len >= 5);
+  const recs = dailyRecords(c).map((r) => ({ ...r, run: longestRun(r.plannedDates, r.doneDates) })).filter((r) => r.run.len >= 5);
   if (!recs.length) return null;
   const top = recs.sort((a, b) => b.run.len - a.run.len)[0];
   return {
     id: "routinen.laengste-serie",
     topic: "routinen",
-    title: `${top.run.len} Tage am Stück: ${top.tpl.title}`,
-    text: `Deine längste Routine-Serie: ${q(top.tpl.title)} jeden Tag vom ${dayLabel(top.run.from)} bis ${dayLabel(top.run.to)}.`,
+    title: top.run.daily ? `${top.run.len} Tage am Stück: ${top.tpl.title}` : `${top.run.len}× in Folge: ${top.tpl.title}`,
+    text: top.run.daily
+      ? `Deine längste Routine-Serie: ${q(top.tpl.title)} jeden Tag vom ${dayLabel(top.run.from)} bis ${dayLabel(top.run.to)}.`
+      : `Deine längste Routine-Serie: ${q(top.tpl.title)} an jedem geplanten Tag vom ${dayLabel(top.run.from)} bis ${dayLabel(top.run.to)} – ${top.run.len} Mal in Folge.`,
     weight: clamp(0.3 + top.run.len / 40),
   };
 };
@@ -665,21 +698,21 @@ const comeback: Rule = (c) => {
 
 const difficultyRate: Rule = (c) => {
   const closed = c.planned.filter((t) => t.date && t.date < c.today && t.difficulty);
-  const easy = closed.filter((t) => t.difficulty! <= 3);
-  const hard = closed.filter((t) => t.difficulty! >= 8);
+  const easy = closed.filter((t) => t.difficulty! <= 2);
+  const hard = closed.filter((t) => t.difficulty! >= 4);
   if (easy.length < 6 || hard.length < 6) return null;
   const a = rate(easy);
   const b = rate(hard);
   if (Math.abs(a - b) < 0.07)
-    return { id: "aufwand.schwierigkeit-quote", topic: "aufwand", title: "Schwierigkeit schreckt dich nicht ab", text: `Leichte Aufgaben erledigst du zu ${pct(a)}, schwere (8–10) zu ${pct(b)} – fast kein Unterschied.`, weight: 0.5 };
+    return { id: "aufwand.schwierigkeit-quote", topic: "aufwand", title: "Schwierigkeit schreckt dich nicht ab", text: `Leichte Aufgaben erledigst du zu ${pct(a)}, schwere (4–5) zu ${pct(b)} – fast kein Unterschied.`, weight: 0.5 };
   return a > b
-    ? { id: "aufwand.schwierigkeit-quote", topic: "aufwand", title: "Schwere Aufgaben bleiben öfter liegen", text: `Leichte Aufgaben (1–3) erledigst du zu ${pct(a)}, schwere (8–10) nur zu ${pct(b)}. Große Brocken in Unteraufgaben zu teilen kann helfen.`, weight: clamp(0.45 + (a - b)) }
-    : { id: "aufwand.schwierigkeit-quote", topic: "aufwand", title: "Du wächst an Herausforderungen", text: `Schwere Aufgaben (8–10) erledigst du sogar häufiger (${pct(b)}) als leichte (${pct(a)}).`, weight: 0.6 };
+    ? { id: "aufwand.schwierigkeit-quote", topic: "aufwand", title: "Schwere Aufgaben bleiben öfter liegen", text: `Leichte Aufgaben (1–2) erledigst du zu ${pct(a)}, schwere (4–5) nur zu ${pct(b)}. Große Brocken in Unteraufgaben zu teilen kann helfen.`, weight: clamp(0.45 + (a - b)) }
+    : { id: "aufwand.schwierigkeit-quote", topic: "aufwand", title: "Du wächst an Herausforderungen", text: `Schwere Aufgaben (4–5) erledigst du sogar häufiger (${pct(b)}) als leichte (${pct(a)}).`, weight: 0.6 };
 };
 
 const hardTime: Rule = (c) => {
-  const hard = c.timed.filter((t) => (t.difficulty ?? 0) >= 7);
-  const easy = c.timed.filter((t) => t.difficulty !== null && t.difficulty <= 4);
+  const hard = c.timed.filter((t) => (t.difficulty ?? 0) >= 4);
+  const easy = c.timed.filter((t) => t.difficulty !== null && t.difficulty <= 2);
   if (hard.length < 8 || easy.length < 8) return null;
   const a = median(hard.map((t) => t.minute));
   const b = median(easy.map((t) => t.minute));
@@ -696,7 +729,7 @@ const hardestWeekday: Rule = (c) => {
   const avg = by.map(mean);
   const i = avg.indexOf(Math.max(...avg));
   const j = avg.indexOf(Math.min(...avg));
-  if (avg[i] - avg[j] < 0.8) return null;
+  if (avg[i] - avg[j] < 0.4) return null;
   return { id: "aufwand.schwerster-tag", topic: "aufwand", title: `${WD[i]}: die schwersten Aufgaben`, text: `${WD_PL[i][0].toUpperCase() + WD_PL[i].slice(1)} planst du die anspruchsvollsten Aufgaben ein (Ø Schwierigkeit ${num(avg[i])}), ${WD_PL[j]} die leichtesten (Ø ${num(avg[j])}).`, weight: 0.4 };
 };
 
@@ -733,7 +766,7 @@ const totalTime: Rule = (c) => {
 const avgDifficulty: Rule = (c) => {
   const d = c.done.filter((t) => t.difficulty).map((t) => t.difficulty!);
   if (d.length < 15) return null;
-  const counts = Array(10).fill(0);
+  const counts = Array(5).fill(0);
   d.forEach((x) => counts[x - 1]++);
   const mode = counts.indexOf(Math.max(...counts)) + 1;
   return { id: "aufwand.schnitt", topic: "aufwand", title: `Ø Schwierigkeit ${num(mean(d))}`, text: `Deine erledigten Aufgaben haben im Schnitt die Schwierigkeit ${num(mean(d))}. Am häufigsten vergibst du eine ${mode}.`, weight: 0.25 };
@@ -831,7 +864,7 @@ const recordDay: Rule = (c) => {
 
 const longestStreak: Rule = (c) => {
   const active = c.calendar.filter((d) => doneOn(c, d) > 0);
-  const run = longestRun(active);
+  const run = longestCalendarRun(active);
   if (run.len < 5) return null;
   return { id: "rekorde.serie", topic: "rekorde", title: `Längste Serie: ${run.len} Tage`, text: `Vom ${dayLabel(run.from)} bis ${dayLabel(run.to)} hast du jeden einzelnen Tag mindestens eine Aufgabe erledigt.`, weight: clamp(0.35 + run.len / 60) };
 };
@@ -1063,10 +1096,10 @@ const skipDifficulty: Rule = (c) => {
   const m = closedTasks(c, true).filter((t) => t.difficulty);
   return skipCompare(
     "uebersprungen.schwierigkeit",
-    m.filter((t) => t.difficulty! >= 8),
-    m.filter((t) => t.difficulty! <= 3),
-    "Schwere Aufgaben (8–10)",
-    "leichte (1–3)",
+    m.filter((t) => t.difficulty! >= 4),
+    m.filter((t) => t.difficulty! <= 2),
+    "Schwere Aufgaben (4–5)",
+    "leichte (1–2)",
     "Schwere Aufgaben überspringst du",
     "Ein konkreter erster Schritt macht den Anfang oft leichter.",
   );
@@ -1417,13 +1450,13 @@ const workFactor: Rule = (c) => {
 };
 
 const workFactorDifficulty: Rule = (c) => {
-  const hard = c.estimates.filter((e) => (e.task.difficulty ?? 0) >= 7).map((e) => e.ratio);
-  const easy = c.estimates.filter((e) => e.task.difficulty !== null && e.task.difficulty <= 3).map((e) => e.ratio);
+  const hard = c.estimates.filter((e) => (e.task.difficulty ?? 0) >= 4).map((e) => e.ratio);
+  const easy = c.estimates.filter((e) => e.task.difficulty !== null && e.task.difficulty <= 2).map((e) => e.ratio);
   if (hard.length < 4 || easy.length < 4) return null;
   const h = median(hard);
   const e = median(easy);
   if (h / e < 1.25) return null;
-  return { id: "zeit.faktor-schwer", topic: "zeit", title: "Schweres unterschätzt du", text: `Bei schweren Aufgaben (7–10) brauchst du ${factorText(h)} so lange wie geschätzt, bei leichten nur ${factorText(e)}. Plane für schwere Aufgaben mehr Zeit ein.`, weight: clamp(0.4 + (h / e - 1) / 2) };
+  return { id: "zeit.faktor-schwer", topic: "zeit", title: "Schweres unterschätzt du", text: `Bei schweren Aufgaben (4–5) brauchst du ${factorText(h)} so lange wie geschätzt, bei leichten nur ${factorText(e)}. Plane für schwere Aufgaben mehr Zeit ein.`, weight: clamp(0.4 + (h / e - 1) / 2) };
 };
 
 const workFactorCategory: Rule = (c) => {

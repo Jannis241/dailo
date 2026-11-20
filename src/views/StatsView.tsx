@@ -1,3 +1,4 @@
+import { difficultyLabel } from "../components/Effort";
 import { CalendarRange, CheckCheck, Clock, Flame, Repeat, ShieldCheck, SkipForward, Smile, Sparkles, Target, Trophy } from "lucide-react";
 import { generateInsights } from "../lib/insights";
 import { useMemo, useState } from "react";
@@ -9,7 +10,7 @@ import { api } from "../lib/api";
 import { categoryColor } from "../lib/colors";
 import { addDays, diffDays, formatLong, formatShort, fromIso, range as dateRange, weekdayShort } from "../lib/dates";
 import {
-  RANGES, buckets, formatHours, granularityFor, heatmap, isActive, isDailyPerfect, isPerfect, num, pct,
+  RANGES, buckets, streakOver, formatHours, granularityFor, heatmap, hasDailies as plannedDailies, isActive, isDailyPerfect, isPerfect, num, pct,
   rangeStart, streak, summarize, weekdayProfile, type Range,
 } from "../lib/stats";
 import { MOODS, moodOf } from "../lib/mood";
@@ -106,8 +107,9 @@ function StatsBody({ all, stats, from, data }: { all: Stats; stats: Stats; from:
   const sum = useMemo(() => summarize(stats, from), [stats, from]);
   const active = streak(all.days, today, isActive);
   const perfect = streak(all.days, today, isPerfect);
-  const daily = streak(all.days, today, isDailyPerfect);
-  const hasDailies = all.days.some((d) => d.dailyTotal + d.missed > 0);
+  // nur Tage mit geplanten Dailys zählen – freie Wochentage und Pausen unterbrechen die Serie nicht
+  const daily = streakOver(all.days, today, plannedDailies, isDailyPerfect);
+  const hasDailies = all.days.some(plannedDailies);
 
   const anything = all.days.some((d) => d.date <= today && d.total + d.missed > 0) || all.generalDone > 0;
   if (!anything)
@@ -173,7 +175,7 @@ function StatsBody({ all, stats, from, data }: { all: Stats; stats: Stats; from:
         <Tile icon={<CalendarRange size={14} />} label="Aktive Tage" value={sum.activeDays} sub={`von ${sum.calendarDays} Tagen`} />
         <Tile icon={<Clock size={14} />} label="Erledigte Zeit" value={sum.minutesDone ? formatHours(sum.minutesDone) : "–"} sub="laut Schätzungen" />
         <Tile icon={<Trophy size={14} />} label="Perfekte Tage" value={sum.perfectDays} sub="alles geschafft" />
-        <Tile icon={<Flame size={14} />} label="Ø Schwierigkeit" value={avgDifficulty ? num(avgDifficulty) : "–"} sub="erledigter Aufgaben" />
+        <Tile icon={<Flame size={14} />} label="Ø Schwierigkeit" value={avgDifficulty ? num(avgDifficulty) : "–"} sub="erledigter Aufgaben (1–5)" />
         <Tile icon={<CheckCheck size={14} />} label="Unteraufgaben" value={stats.subtasksDone.toLocaleString("de-DE")} sub="abgehakt" />
       </div>
 
@@ -210,12 +212,12 @@ function StatsBody({ all, stats, from, data }: { all: Stats; stats: Stats; from:
                 columns={stats.difficulty.map((n, i) => ({
                   key: String(i + 1),
                   label: String(i + 1),
-                  title: `Schwierigkeit ${i + 1}`,
+                  title: `Schwierigkeit ${i + 1} – ${difficultyLabel(i + 1)}`,
                   values: [n],
                 }))}
               />
             ) : (
-              <Empty>Vergib bei Aufgaben eine Schwierigkeit (1–10), um hier deine Verteilung zu sehen.</Empty>
+              <Empty>Vergib bei Aufgaben eine Schwierigkeit (1–5), um hier deine Verteilung zu sehen.</Empty>
             )}
           </div>
         </Card>

@@ -1,7 +1,73 @@
-import { Check } from "lucide-react";
-import { categoryColor } from "../lib/colors";
-import { useStore } from "../lib/store";
+import { Check, Plus } from "lucide-react";
+import { useState } from "react";
+import { api } from "../lib/api";
+import { COLOR_KEYS, categoryColor } from "../lib/colors";
+import { attempt, useStore } from "../lib/store";
 import type { Category } from "../lib/types";
+
+/** Neue Kategorie direkt aus der Auswahl – mit der nächsten noch freien Farbe. */
+async function createCategory(name: string): Promise<Category | null> {
+  const used = new Set(useStore.getState().categories.map((c) => c.color));
+  const color = COLOR_KEYS.find((k) => !used.has(k)) ?? COLOR_KEYS[used.size % COLOR_KEYS.length];
+  let created: Category | null = null;
+  const ok = await attempt(async () => {
+    created = await api.createCategory(name, color);
+  });
+  return ok ? created : null;
+}
+
+/** „+ Neu“: wird zum Eingabefeld, Enter legt die Kategorie an und wählt sie. */
+function NewCategory({ onCreated, variant }: { onCreated: (id: number) => void; variant: "chip" | "menu" }) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState("");
+  const submit = async () => {
+    const n = name.trim();
+    if (!n) return setEditing(false);
+    const c = await createCategory(n);
+    if (c) {
+      setName("");
+      setEditing(false);
+      onCreated(c.id);
+    }
+  };
+  if (!editing)
+    return (
+      <button
+        type="button"
+        onClick={() => setEditing(true)}
+        className={
+          variant === "chip"
+            ? "inline-flex h-7 items-center gap-1 rounded-full border border-dashed border-line-strong px-2.5 text-[12px] text-ink-3 transition-colors hover:bg-surface-2 hover:text-ink-2"
+            : "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[13px] text-ink-2 hover:bg-surface-2"
+        }
+      >
+        <Plus size={variant === "chip" ? 12 : 13} /> {variant === "chip" ? "Neu" : "Neue Kategorie"}
+      </button>
+    );
+  return (
+    <input
+      autoFocus
+      value={name}
+      onChange={(e) => setName(e.target.value)}
+      onBlur={() => !name.trim() && setEditing(false)}
+      onKeyDown={(e) => {
+        if (!e.metaKey) e.stopPropagation(); // ⌘-Kürzel gelten auch beim Tippen
+        if (e.key === "Enter") submit();
+        if (e.key === "Escape") {
+          setName("");
+          setEditing(false);
+        }
+      }}
+      placeholder="Name, dann Enter"
+      aria-label="Name der neuen Kategorie"
+      className={
+        variant === "chip"
+          ? "h-7 w-[140px] rounded-full border border-accent/45 bg-surface px-2.5 text-[12px] outline-none"
+          : "h-8 w-full rounded-lg border border-accent/45 bg-surface px-2.5 text-[13px] outline-none"
+      }
+    />
+  );
+}
 
 export function CategoryDot({ color, size = 8 }: { color?: string; size?: number }) {
   return <span className="inline-block shrink-0 rounded-full" style={{ width: size, height: size, background: categoryColor(color) }} />;
@@ -30,6 +96,7 @@ export function CategoryChips({ value, onChange }: { value: number | null; onCha
           {c.name}
         </Chip>
       ))}
+      <NewCategory variant="chip" onCreated={onChange} />
     </div>
   );
 }
@@ -70,6 +137,9 @@ export function CategoryMenuList({ value, onChange }: { value: number | null; on
     <div>
       {row(null, "Keine Kategorie")}
       {categories.map((c) => row(c.id, c.name, c.color))}
+      <div className="mt-1 border-t border-line pt-1">
+        <NewCategory variant="menu" onCreated={onChange} />
+      </div>
     </div>
   );
 }

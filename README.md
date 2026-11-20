@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Ruhige, persönliche Aufgabenplanung für den Mac.</b><br>
-  Heute · die nächsten Tage · tägliche Routinen · ehrliche Statistiken – komplett offline.
+  Heute · die nächsten Tage · Routinen · ehrliche Statistiken – komplett offline.
 </p>
 
 <p align="center">
@@ -24,25 +24,28 @@
 
 ---
 
-Dailo ist eine bewusst einfache To-do-App: kein Kalender, keine Konten, keine Cloud. Du siehst auf einen Blick, was heute ansteht, planst die nächsten Tage und lässt tägliche Routinen automatisch erscheinen.
+Dailo ist eine bewusst einfache To-do-App: kein Kalender, keine Konten, keine Cloud. Du siehst auf einen Blick, was heute ansteht, planst die nächsten Tage und lässt Routinen automatisch erscheinen.
 
 ## Funktionen
 
-- **Heute** – alle Aufgaben des Tages mit Fortschritt. Unerledigtes von früheren Tagen holst du mit einem Klick nach heute.
-- **Wochenübersicht** – die nächsten 7 Tage als Leiste. Aufgaben per Drag & Drop auf einen anderen Tag oder nach *Allgemein* ziehen – mit ⌥ als Kopie.
+- **Heute** – alle Aufgaben des Tages als ruhige Liste mit Fortschritt. Unerledigtes von früheren Tagen holst du mit einem Klick nach heute.
+- **Wochenübersicht** – die nächsten 7 Tage untereinander, jeder mit seinen Aufgaben und „+ Aufgabe“. Aufgaben auf einen anderen Tag oder nach *Allgemein* ziehen – mit ⌥ als Kopie. Ein Klick auf den Tageskopf öffnet den Tag mit Notiz und Stimmung.
+- **Realistisch planen** – neben der geplanten Zeit zeigt Dailo, wie lange es bei dir wirklich dauert (aus deinen gemessenen Zeiten), und markiert Tage, an denen du dir deutlich mehr vornimmst als sonst.
 - **Auch morgen & Woanders hin** – eine Aufgabe verschieben oder kopieren, auf einen Tag oder nach Allgemein: ein Ziel-Auswähler mit dem Häkchen „Auch hier behalten“. Rechtsklick öffnet das Menü einer Aufgabe; umbenannt wird per Doppelklick.
-- **Daily Aufgaben** – Routinen wie „Sport machen“ einmal anlegen, sie erscheinen jeden Tag als eigene Aufgabe. Verpasste werden nicht nachgeholt.
+- **Daily Aufgaben** – Routinen wie „Sport machen“ einmal anlegen, sie erscheinen jeden Tag oder an festen Wochentagen (z. B. Mo · Mi · Fr) als eigene Aufgabe. Verpasste werden nicht nachgeholt; Serien zählen nur die geplanten Tage.
 - **Überspringen** – nicht geschafft und willst es auch nicht mehr machen? Dann überspringst du die Aufgabe bewusst, statt sie zu löschen – auf Wunsch mit Grund (*Keine Zeit*, *Nicht mehr nötig*, …). Sie verschwindet aus der Liste und zählt in der Statistik ehrlich als nicht geschafft – genau wie Aufgaben, die du von einem schon begonnenen Tag auf später schiebst.
 - **In Arbeit** – markiere mit ▶, woran du gerade arbeitest: Die Aufgabe steht oben, die Zeit läuft mit (Pause; Zeit per Doppelklick nachtragen oder korrigieren). So siehst du, wie lange Dinge wirklich dauern.
 - **Notiz zum Tag** – ein Textfeld pro Tag zum Journaln oder als Erinnerung für einen zukünftigen Tag, dazu optional deine Stimmung mit einem Klick.
+- **Tag abschließen** – abends (ab 20 Uhr, einstellbar) an einer Stelle entscheiden, was mit Offenem passiert (*Morgen · Überspringen · Allgemein*), dazu Stimmung und Notiz.
 - **Allgemeine Aufgaben** – alles ohne festen Tag. Zum Einplanen auf einen Tag ziehen (wird kopiert, das Original bleibt).
 - **Unteraufgaben, Notizen, Kategorien** mit dezenten Farben.
 - **Mehrfachauswahl** – mit ⌘-/⇧-Klick mehrere Aufgaben auf einmal abhaken, verschieben, überspringen oder löschen.
-- **Schwierigkeit (1–10) und geschätzte Dauer** – optional, mit Sortierung nach Dauer, Schwierigkeit oder Kategorie.
-- **Wie früher übernehmen** – tippst du eine Aufgabe, die es schon gab (z. B. „Gym“), schlägt Dailo sie vor und übernimmt auf Wunsch Kategorie, Dauer und Schwierigkeit vom letzten Mal.
+- **Schwierigkeit (1–5) und geschätzte Dauer** – optional, mit Sortierung nach Dauer, Schwierigkeit oder Kategorie.
+- **Wie früher übernehmen** – tippst du eine Aufgabe, die es schon gab (z. B. „Gym“), schlägt Dailo sie vor und übernimmt auf Wunsch Kategorie, Schwierigkeit und Dauer – gemessen, wenn du sie schon öfter gemessen hast (Ø der letzten Male).
 - **Statistik** – Rückblick auf Woche/Monat, Serien, Erfüllungsquote, Wochenvergleich, wiederkehrende Aufgaben (Rhythmus & echte Dauer), Zufluss vs. Erledigt, Alter offener Aufgaben, Stimmungskalender, Arbeitszeit & Fokus-Sitzungen, Schätzung vs. Realität, Planung vs. Arbeit, Liegezeit, persönliche Rekorde, Übersprungenes & Verschobenes, Stimmung, Verlauf, Aktivitätskalender, Wochentage, Tageszeiten, Kategorien, Ausblick auf die nächsten 14 Tage.
 - **Erkenntnisse** – jeden Tag ein neuer *Fakt des Tages* über dich (z. B. dein Sweet Spot an Aufgaben pro Tag, was du am häufigsten aufschiebst, ob dir eine Routine gute Laune macht oder welche Aufgaben du beim Schätzen unterschätzt), dazu alle erkannten Muster auf einen Blick.
-- **Hell & Dunkel** (oder automatisch), sechs Akzentfarben, Tastaturkürzel.
+- **Tastatur** – ↑/↓ wählen, Leertaste abhaken, ⌘→ auf morgen, S starten, ⌫ löschen, ⌥↑/↓ umsortieren.
+- **Hell & Dunkel** (oder automatisch), sechs Akzentfarben.
 - **Automatische tägliche Sicherungen**, Export und Wiederherstellung.
 
 <table>
@@ -106,6 +109,7 @@ Tests:
 npm run test:rust          # Datenlogik, Daily-Erzeugung, Sicherungen, Migrationen – erzeugt auch die TypeScript-Typen
 npm test                   # Datumslogik, Statistik, Erkenntnisse, Sortierung, Schnittstelle
 npm run build && npm run test:e2e   # UI-Tests in WebKit gegen das echte Backend, mit Screenshots
+ONLY="Tastatur" npm run test:e2e    # nur bestimmte Szenarien (Teil des Namens)
 ```
 
 Die UI-Tests, die Screenshots und die Browser-Vorschau verwenden das echte Rust-Backend als Test-Server (`src-tauri/examples/test_server.rs`) – es gibt keine nachgebaute Test-Logik. Mehr dazu in der [Anleitung → Für Entwickler](docs/ANLEITUNG.md#5-für-entwickler).

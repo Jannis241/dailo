@@ -1,17 +1,18 @@
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronDown, GripVertical, ListChecks, Repeat, TextAlignStart, Trash } from "lucide-react";
+import { CalendarDays, ChevronDown, GripVertical, ListChecks, Repeat, TextAlignStart, Trash } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { AddTaskInput } from "../components/AddTaskInput";
-import { CategoryChips, CategoryLabel } from "../components/CategoryPicker";
+import { CategoryLabel } from "../components/CategoryPicker";
 import { confirmDialog } from "../components/Dialog";
 import { EffortFields, EffortMeta } from "../components/Effort";
 import { EmptyState, Page, ViewHeader } from "../components/Layout";
 import { SubtaskList } from "../components/SubtaskList";
-import { NotesField, SectionLabel } from "../components/TaskItem";
+import { CategoryRow, NotesField, SectionLabel } from "../components/TaskDetails";
 import { api } from "../lib/api";
+import { ALL_WEEKDAYS, WEEKDAY_LETTERS, weekdaysLabel } from "../lib/dates";
 import { attempt, useLive, useSaveOnLeave, useStore } from "../lib/store";
 import type { Template } from "../lib/types";
 
@@ -40,8 +41,8 @@ export function DailyView() {
     <Page>
       <ViewHeader
         eyebrow="Daily Aufgaben"
-        title="Jeden Tag"
-        subtitle="Aufgaben, die du jeden Tag erledigst. Sie erscheinen automatisch jeden Morgen als eigene Aufgaben in deiner Tagesliste. Verpasste Daily Aufgaben werden nicht nachgeholt."
+        title="Deine Routinen"
+        subtitle="Aufgaben, die regelmäßig anstehen – jeden Tag oder an festen Wochentagen. Sie erscheinen an diesen Tagen automatisch als eigene Aufgaben in deiner Tagesliste. Verpasste Daily Aufgaben werden nicht nachgeholt."
         right={
           order.length > 0 && (
             <div className="text-right text-[12px] leading-tight text-ink-3">
@@ -59,7 +60,7 @@ export function DailyView() {
         <EmptyState
           icon={<Repeat size={20} />}
           title="Noch keine Daily Aufgaben"
-          text="Lege Routinen wie „Sport machen“ oder „Lesen“ an – sie erscheinen ab heute jeden Tag automatisch."
+          text="Lege Routinen wie „Sport machen“ oder „Lesen“ an – sie erscheinen ab heute automatisch, jeden Tag oder an den Wochentagen, die du wählst."
         />
       )}
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onEnd}>
@@ -153,13 +154,14 @@ function TemplateItem({
       exit={{ opacity: 0, height: 0 }}
       transition={{ duration: 0.2 }}
     >
-      <div className="pb-1.5" ref={rowRef}>
+      <div className={expanded || dragging ? "py-1" : ""} ref={rowRef}>
         <div
           data-template-title={template.title}
-          className={`group/row relative rounded-xl border bg-surface transition-[border-color,box-shadow,opacity] ${
-            expanded || dragging ? "border-line-strong shadow-pop" : "border-line shadow-card hover:border-line-strong"
+          className={`group/row relative transition-[border-color,box-shadow,opacity,background-color] ${
+            expanded || dragging ? "rounded-xl border border-line-strong bg-surface shadow-pop" : "rounded-lg hover:bg-surface/80"
           }`}
         >
+          {!(expanded || dragging) && <div aria-hidden className="pointer-events-none absolute bottom-0 left-[54px] right-2 h-px bg-line/80" />}
           <div
             {...(expanded ? {} : dragProps)}
             role="button"
@@ -206,6 +208,11 @@ function TemplateItem({
               )}
               <div className="mt-0.5 flex items-center gap-3 text-[12px] text-ink-3">
                 {!template.active && <span>Pausiert</span>}
+                {template.weekdays !== ALL_WEEKDAYS && (
+                  <span className="inline-flex items-center gap-1 text-ink-2" title="An diesen Wochentagen">
+                    <CalendarDays size={12} /> {weekdaysLabel(template.weekdays)}
+                  </span>
+                )}
                 {category && <CategoryLabel category={category} />}
                 <EffortMeta difficulty={template.difficulty} durationMin={template.durationMin} />
                 {template.subtasks.length > 0 && (
@@ -253,8 +260,9 @@ function TemplateItem({
               >
                 <div className="space-y-4 border-t border-line px-4 pb-4 pt-3.5 pl-[54px]">
                   <NotesField value={template.notes} onSave={(n) => api.updateTemplateNotes(template.id, n)} />
+                  <WeekdayField template={template} />
                   <section>
-                    <SectionLabel>Unteraufgaben (werden jeden Tag mit erstellt)</SectionLabel>
+                    <SectionLabel>Unteraufgaben (werden jedes Mal mit erstellt)</SectionLabel>
                     <div className="-ml-6">
                       <SubtaskList
                         items={template.subtasks}
@@ -266,17 +274,16 @@ function TemplateItem({
                     </div>
                   </section>
                   <section>
-                    <SectionLabel>Aufwand</SectionLabel>
-                    <EffortFields
-                      difficulty={template.difficulty}
-                      durationMin={template.durationMin}
-                      onDifficulty={(v) => attempt(() => api.setTemplateDifficulty(template.id, v))}
-                      onDuration={(v) => attempt(() => api.setTemplateDuration(template.id, v))}
-                    />
-                  </section>
-                  <section>
-                    <SectionLabel>Kategorie</SectionLabel>
-                    <CategoryChips value={template.categoryId} onChange={(id) => attempt(() => api.setTemplateCategory(template.id, id))} />
+                    <SectionLabel>Aufwand & Kategorie</SectionLabel>
+                    <div className="space-y-2">
+                      <EffortFields
+                        difficulty={template.difficulty}
+                        durationMin={template.durationMin}
+                        onDifficulty={(v) => attempt(() => api.setTemplateDifficulty(template.id, v))}
+                        onDuration={(v) => attempt(() => api.setTemplateDuration(template.id, v))}
+                      />
+                      <CategoryRow value={template.categoryId} onChange={(id) => attempt(() => api.setTemplateCategory(template.id, id))} />
+                    </div>
                   </section>
                 </div>
               </motion.div>
@@ -350,5 +357,44 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
         transition={{ type: "spring", stiffness: 600, damping: 35 }}
       />
     </button>
+  );
+}
+
+/** An welchen Wochentagen die Daily Aufgabe erscheint – mindestens einer bleibt gewählt. */
+function WeekdayField({ template }: { template: Template }) {
+  const toggle = (bit: number) => {
+    const next = template.weekdays ^ bit;
+    if (next === 0) return;
+    attempt(() => api.setTemplateWeekdays(template.id, next));
+  };
+  return (
+    <section>
+      <SectionLabel>Wochentage</SectionLabel>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <div className="flex gap-1" role="group" aria-label="Wochentage">
+          {WEEKDAY_LETTERS.map((d, i) => {
+            const bit = 1 << i;
+            const on = (template.weekdays & bit) !== 0;
+            const last = on && template.weekdays === bit;
+            return (
+              <button
+                key={d}
+                type="button"
+                aria-pressed={on}
+                aria-label={d}
+                title={last ? "Mindestens ein Tag bleibt gewählt" : undefined}
+                onClick={() => toggle(bit)}
+                className={`h-7 w-9 rounded-lg text-[12px] font-medium transition-colors ${
+                  on ? "bg-accent text-white" : "bg-surface-2 text-ink-3 hover:bg-surface-3 hover:text-ink-2"
+                }`}
+              >
+                {d}
+              </button>
+            );
+          })}
+        </div>
+        <span className="text-[12px] text-ink-3">{weekdaysLabel(template.weekdays)} · Änderungen gelten ab morgen</span>
+      </div>
+    </section>
   );
 }

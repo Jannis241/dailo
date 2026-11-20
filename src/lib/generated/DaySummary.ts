@@ -4,4 +4,8 @@ export type DaySummary = { date: string, total: number, done: number, skipped: n
 /**
  * Tagesnotiz oder Stimmung vorhanden
  */
-hasNote: boolean, };
+hasNote: boolean, 
+/**
+ * geschätzte Minuten der nicht übersprungenen Aufgaben (erledigt oder offen)
+ */
+minutesPlanned: number, };

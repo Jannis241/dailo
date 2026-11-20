@@ -1,7 +1,6 @@
 import {
   DndContext,
   DragOverlay,
-  KeyboardSensor,
   PointerSensor,
   closestCenter,
   pointerWithin,
@@ -12,16 +11,18 @@ import {
   type DragOverEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { TaskRowPreview } from "./TaskItem";
 import type { Task } from "../lib/types";
 
 export const DAY_PREFIX = "day:";
+/** ganzer Tagesabschnitt in der Wochenliste (Aufgabe eines anderen Tages hineinziehen = dorthin verschieben) */
+export const DAY_SECTION_PREFIX = "section:";
 /** Ablagefeld „Allgemein“ in der Tagesleiste */
 export const GENERAL_TARGET = "general-target";
 
-const isTarget = (id: unknown) => String(id).startsWith(DAY_PREFIX) || id === GENERAL_TARGET;
+const isTarget = (id: unknown) =>
+  String(id).startsWith(DAY_PREFIX) || String(id).startsWith(DAY_SECTION_PREFIX) || id === GENERAL_TARGET;
 
 /** Ablagefelder (Tage, Allgemein) haben Vorrang, sobald der Mauszeiger über ihnen ist; sonst Sortierung. */
 const collision: CollisionDetection = (args) => {
@@ -53,10 +54,8 @@ export function DragBoard({ children, onDrop, copyByDefault = false }: Props) {
   const [active, setActive] = useState<Task | null>(null);
   const [alt, setAlt] = useState(false);
   const [overTarget, setOverTarget] = useState(false);
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
-  );
+  // per Tastatur: ⌥↑/↓ ändert die Reihenfolge, ⌘→ verschiebt auf morgen (siehe TaskItem)
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
   // ⌥ kann während des Ziehens gedrückt oder losgelassen werden
   useEffect(() => {
@@ -73,11 +72,18 @@ export function DragBoard({ children, onDrop, copyByDefault = false }: Props) {
     };
   }, [active]);
 
+  // über einem Ablagefeld (Tag, Allgemein) nicht automatisch scrollen – sonst rutscht
+  // die Tagesleiste unter dem Mauszeiger weg
+  const overTargetRef = useRef(false);
   const onStart = (e: DragStartEvent) => {
+    overTargetRef.current = false;
     setActive((e.active.data.current?.task as Task) ?? null);
     setAlt(!!(e.activatorEvent as PointerEvent | undefined)?.altKey);
   };
-  const onOver = (e: DragOverEvent) => setOverTarget(!!e.over && isTarget(e.over.id));
+  const onOver = (e: DragOverEvent) => {
+    overTargetRef.current = !!e.over && isTarget(e.over.id);
+    setOverTarget(overTargetRef.current);
+  };
   const onEnd = (e: DragEndEvent) => {
     const copy = copyByDefault || alt;
     setActive(null);
@@ -86,6 +92,7 @@ export function DragBoard({ children, onDrop, copyByDefault = false }: Props) {
     const over = e.over ? String(e.over.id) : "";
     if (!task) return;
     if (over.startsWith(DAY_PREFIX)) onDrop?.(task, over.slice(DAY_PREFIX.length), copy);
+    else if (over.startsWith(DAY_SECTION_PREFIX)) onDrop?.(task, over.slice(DAY_SECTION_PREFIX.length), copy);
     else if (over === GENERAL_TARGET) onDrop?.(task, null, copy);
   };
 
@@ -100,8 +107,10 @@ export function DragBoard({ children, onDrop, copyByDefault = false }: Props) {
         setActive(null);
         setOverTarget(false);
       }}
+      // automatisch scrollen nur ganz am Rand und nie über einem Ablagefeld
+      autoScroll={{ threshold: { x: 0, y: 0.08 }, canScroll: () => !overTargetRef.current }}
       accessibility={{
-        screenReaderInstructions: { draggable: "Leertaste zum Aufnehmen, Pfeiltasten zum Bewegen, Leertaste zum Ablegen." },
+        screenReaderInstructions: { draggable: "Mit der Maus ziehen. Per Tastatur: Wahltaste und Pfeil hoch oder runter ändert die Reihenfolge." },
       }}
     >
       {children}

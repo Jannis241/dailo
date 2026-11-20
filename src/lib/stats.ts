@@ -66,6 +66,30 @@ export function streak(days: DayStat[], today: string, ok: (d: DayStat) => boole
   return { current, best: Math.max(best, current) };
 }
 
+/**
+ * Serie nur über die Tage, an denen `relevant` gilt (z. B. Tage mit geplanten
+ * Dailys) – andere Tage unterbrechen sie nicht. Ein heute noch offener Tag auch nicht.
+ */
+export function streakOver(days: DayStat[], today: string, relevant: (d: DayStat) => boolean, ok: (d: DayStat) => boolean): Streak {
+  const list = days.filter((d) => d.date <= today && relevant(d));
+  let current = 0;
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (ok(list[i])) current++;
+    else if (i === list.length - 1 && list[i].date === today) continue;
+    else break;
+  }
+  let best = 0;
+  let run = 0;
+  for (const d of list) {
+    run = ok(d) ? run + 1 : 0;
+    best = Math.max(best, run);
+  }
+  return { current, best: Math.max(best, current) };
+}
+
+/** An diesem Tag waren Daily Aufgaben geplant */
+export const hasDailies = (d: DayStat) => d.dailyTotal + d.missed > 0;
+
 export const isActive = (d: DayStat) => d.done > 0;
 /** Perfekt = alles Geplante erledigt. Übersprungenes zählt ehrlich als nicht geschafft. */
 export const isPerfect = (d: DayStat) => planned(d) > 0 && d.done === d.total && d.missed === 0 && d.postponed === 0;

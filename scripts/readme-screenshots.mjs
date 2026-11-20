@@ -30,6 +30,8 @@ try {
     await ctx.addInitScript((url) => (window.__DAILO_BACKEND__ = url), backend.url);
     await backend.reset("2026-11-18");
     await backend.exec(demoSql("2026-11-18", 125));
+    // „Tag abschließen“ immer zeigen – sonst hinge das Bild von der Uhrzeit ab
+    await backend.call("/invoke/set_setting", JSON.stringify({ key: "day_close_hour", value: "0" }));
     await shiftBrowserClock(ctx, backend.offsetMs());
     const page = await ctx.newPage();
     const main = page.locator("main");
@@ -60,7 +62,7 @@ try {
       await page.waitForTimeout(80);
     }
     await main.getByRole("checkbox", { name: "„Kapitel 4 wiederholen“ erledigt" }).click();
-    await main.getByRole("radio", { name: "Schwierigkeit 7" }).click();
+    await main.getByRole("radio", { name: "Schwierigkeit 4" }).click();
     await main.getByRole("button", { name: "1 h", exact: true }).click();
     await main.getByRole("button", { name: "Schule" }).click();
     await page.waitForTimeout(250);

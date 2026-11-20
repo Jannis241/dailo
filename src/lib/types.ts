@@ -11,6 +11,7 @@ export type { Category } from "./generated/Category";
 export type { CategoryStat } from "./generated/CategoryStat";
 export type { DataInfo } from "./generated/DataInfo";
 export type { DayMinutes } from "./generated/DayMinutes";
+export type { EstimateFactor } from "./generated/EstimateFactor";
 export type { DayNote } from "./generated/DayNote";
 export type { DayStat } from "./generated/DayStat";
 export type { DaySummary } from "./generated/DaySummary";

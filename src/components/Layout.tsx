@@ -4,7 +4,7 @@ export function ViewHeader({
   eyebrow, title, subtitle, right,
 }: { eyebrow?: string; title: ReactNode; subtitle?: ReactNode; right?: ReactNode }) {
   return (
-    <header className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+    <header className="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
       <div className="min-w-0">
         {eyebrow && <div className="mb-1 text-[12px] font-semibold uppercase tracking-[0.08em] text-accent-text">{eyebrow}</div>}
         <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.015em] text-ink">{title}</h1>

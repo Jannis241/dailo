@@ -41,10 +41,10 @@ function demo(): InsightData {
     // Dienstags viel zu tun; viel geplant → schlechtere Quote
     const n = wd === 1 ? 10 : wd >= 5 ? 2 : 4;
     for (let k = 0; k < n; k++) {
-      const difficulty = 1 + Math.floor(rnd() * 10);
-      const p = (n >= 10 ? 0.55 : 0.92) * (difficulty >= 8 ? 0.7 : 1);
+      const difficulty = 1 + Math.floor(rnd() * 5);
+      const p = (n >= 10 ? 0.55 : 0.92) * (difficulty >= 4 ? 0.7 : 1);
       const done = rnd() < p;
-      const hour = difficulty >= 7 ? "09" : "16";
+      const hour = difficulty >= 4 ? "09" : "16";
       const duration = [15, 30, 60, 90][k % 4];
       // Nicht Geschafftes: lange Aufgaben werden meist bewusst übersprungen (keine Zeit)
       const skipped = !done && (duration >= 60 ? rnd() < 0.85 : rnd() < 0.15);
@@ -61,7 +61,7 @@ function demo(): InsightData {
       const later = rnd() < 0.7;
       const t = base({ date: addDays(d, 3), done: later, doneAt: later ? `${addDays(d, 3)} 10:00` : null, created: d, title: "Bericht schreiben", duration: 90, categoryId: 1 });
       if (addDays(d, 3) < TODAY) tasks.push(t);
-      postponed.push({ taskId: t.id, from: d, to: addDays(d, 3), title: t.title, categoryId: 1, difficulty: 6, duration: 90, created: d, done: later });
+      postponed.push({ taskId: t.id, from: d, to: addDays(d, 3), title: t.title, categoryId: 1, difficulty: 3, duration: 90, created: d, done: later });
     }
     // Stimmung: mit Sport und am Wochenende besser, dienstags (voller Tag) schlechter
     if (rnd() < 0.85) {
@@ -83,7 +83,7 @@ function demo(): InsightData {
   };
   for (const t of tasks) {
     if (!t.done || t.daily || !t.duration || !t.doneAt || rnd2() < 0.2) continue;
-    const factor = 1 + ((t.difficulty ?? 5) - 5) * 0.1 + (t.categoryId === 1 ? 0.4 : 0) + (rnd2() - 0.5) * 0.2;
+    const factor = 1 + ((t.difficulty ?? 3) - 3) * 0.2 + (t.categoryId === 1 ? 0.4 : 0) + (rnd2() - 0.5) * 0.2;
     const sec = Math.round(t.duration * 60 * Math.max(0.4, factor));
     const end = new Date(t.doneAt.replace(" ", "T") + ":00").getTime();
     work.push({ taskId: t.id, start: local(end - sec * 1000), end: local(end), seconds: sec, manual: false });

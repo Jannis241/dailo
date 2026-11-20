@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, diffDays, formatLong, formatRelative, formatRelativeInline, monthGrid, range, windowStartFor, weekdayName } from "./dates";
+import { addDays, diffDays, formatLong, formatRelative, formatRelativeInline, monthGrid, onWeekday, range, weekdayBit, weekdaysLabel, windowStartFor, weekdayName } from "./dates";
 
 describe("dates", () => {
   it("addiert Tage über Monats- und Jahresgrenzen", () => {
@@ -43,5 +43,20 @@ describe("dates", () => {
     const grid = monthGrid(2026, 10); // November 2026 beginnt an einem Sonntag
     expect(grid.slice(0, 7)).toEqual([null, null, null, null, null, null, "2026-11-01"]);
     expect(grid.length % 7).toBe(0);
+  });
+});
+
+describe("Wochentage einer Vorlage", () => {
+  it("Bit je Wochentag (Montag = Bit 0)", () => {
+    expect(weekdayBit("2026-11-16")).toBe(1); // Montag
+    expect(weekdayBit("2026-11-22")).toBe(64); // Sonntag
+    expect(onWeekday(1 | 16, "2026-11-20")).toBe(true); // Freitag
+    expect(onWeekday(1 | 16, "2026-11-19")).toBe(false); // Donnerstag
+  });
+  it("Beschriftung", () => {
+    expect(weekdaysLabel(127)).toBe("jeden Tag");
+    expect(weekdaysLabel(31)).toBe("Mo–Fr");
+    expect(weekdaysLabel(96)).toBe("Sa + So");
+    expect(weekdaysLabel(1 | 4 | 16)).toBe("Mo · Mi · Fr");
   });
 });

@@ -27,9 +27,46 @@ export async function moveTask(task: Task, date: string | null) {
   if (task.date === date) return;
   const moved = await mutate(() => api.moveTask(task.id, date));
   if (!moved) return;
+  // Beim dritten Wegschieben von einem begonnenen Tag: einmalig nachfragen, ob bewusst überspringen besser passt
+  const fromStarted = task.date !== null && task.date <= today();
+  const third = fromStarted && task.skipped === false && (await api.postponeCount(task.id).catch(() => 0)) === POSTPONE_HINT_AT;
   toast({
     message: date ? `Verschoben auf ${formatRelativeInline(date, today())}` : "In die allgemeinen Aufgaben verschoben",
     action: { label: "Rückgängig", run: () => void mutate(() => undoMove(task)) },
+    choices: third
+      ? {
+          prompt: `Schon ${POSTPONE_HINT_AT}× verschoben – lieber bewusst überspringen`,
+          options: [
+            {
+              label: "Überspringen",
+              // zurück an den alten Tag und dort überspringen – zählt dort ehrlich als nicht gemacht
+              run: () =>
+                void mutate(async () => {
+                  await undoMove(task);
+                  await api.skipTasks([task.id], null);
+                }),
+            },
+          ],
+        }
+      : undefined,
+  });
+}
+
+/** Ab wie vielen Verschiebungen einmal nachgefragt wird */
+export const POSTPONE_HINT_AT = 3;
+
+/**
+ * Eingeplante Kopie einer allgemeinen Aufgabe erledigt: Steht das Original in
+ * Allgemein noch offen, fragt eine Meldung, ob es dort auch abgehakt werden soll.
+ */
+export async function offerDoneInGeneral(task: Task) {
+  if (task.sourceTaskId === null || task.date === null) return;
+  const general = await api.listGeneral().catch(() => []);
+  const original = general.find((t) => t.id === task.sourceTaskId && !t.done && !t.skipped);
+  if (!original) return;
+  toast({
+    message: `Auch ${quote(original.title)} in Allgemein abhaken?`,
+    action: { label: "Abhaken", run: () => void attempt(() => api.setTaskDone(original.id, true)) },
   });
 }
 
@@ -179,6 +216,7 @@ export async function completeToday(task: Task) {
         }),
     },
   });
+  if (!daily) await offerDoneInGeneral(task);
 }
 
 // ---------------------------------------------------------------------------

@@ -1,7 +1,9 @@
 // UI-Test: startet die gebaute Oberfläche in WebKit – der Engine des
 // macOS-Fensters – mit dem echten Rust-Backend (als Test-Server, eigene
 // Datenbank in einem Temp-Ordner), klickt alle Kernabläufe durch und erstellt Screenshots.
+// Die Abläufe sind unabhängige Szenarien (siehe `scenario(…)` unten).
 //   npm run build && npm run test:e2e
+//   ONLY="Verschieben" npm run test:e2e     # nur Szenarien, deren Name das enthält
 // Beim ersten Lauf wird der Test-Server kompiliert (ein paar Minuten).
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -49,8 +51,9 @@ await ctx.addInitScript((url) => {
 await shiftBrowserClock(ctx, backend.offsetMs());
 const page = await ctx.newPage();
 const errors = [];
-page.on("pageerror", (e) => errors.push(`${String(e)} (nach: ${lastCheck})`));
-page.on("console", (m) => m.type() === "error" && errors.push(`${m.text()} (nach: ${lastCheck})`));
+// Fehler der alten Seite beim Wechsel zwischen Szenarien (abgebrochene Anfragen) zählen nicht
+page.on("pageerror", (e) => !navigating && errors.push(`${String(e)} (nach: ${lastCheck})`));
+page.on("console", (m) => !navigating && m.type() === "error" && errors.push(`${m.text()} (nach: ${lastCheck})`));
 
 const shot = (name) => page.screenshot({ path: `${SHOTS}${name}.png` });
 const wait = (ms) => page.waitForTimeout(ms);
@@ -89,6 +92,14 @@ async function settledBox(locator) {
   }
   return prev;
 }
+/** Tagesabschnitt in der Wochenliste */
+const section = (date) => main.locator(`[data-testid="week-day"][data-date="${date}"]`);
+/** Tag in der Wochenliste öffnen (Klick auf den Tageskopf) */
+async function openDay(date) {
+  await section(date).locator('button[title^="Tag öffnen"]').click();
+  await main.getByRole("button", { name: "Woche", exact: true }).waitFor();
+  await wait(250);
+}
 async function addTask(placeholder, title) {
   const input = main.getByPlaceholder(placeholder);
   await input.fill(title);
@@ -96,13 +107,82 @@ async function addTask(placeholder, title) {
   await wait(120);
 }
 
-try {
-  // frischer Browser-Kontext (leerer Speicher) + frische Datenbank
-  await backend.reset("2026-11-18");
-  await page.goto(APP_URL);
-  await page.getByRole("heading", { name: "18. November" }).waitFor();
 
-  console.log("Daily Aufgaben");
+const inWork = main.getByTestId("section-in-arbeit").locator("[data-task-title]");
+/** ▶ an einer Aufgabe der aktuellen Ansicht */
+async function play(title) {
+  await row(title).first().hover();
+  await row(title).first().getByRole("button", { name: `An „${title}“ arbeiten` }).click();
+  await wait(400);
+}
+
+// ---------------------------------------------------------------------------
+// Szenarien: jedes beginnt mit frischer Datenbank, frischer Seite und legt seine
+// Ausgangsdaten selbst an (direkt über das Backend) – ein Fehler in einem
+// Szenario bricht nur dieses ab. Einzeln ausführen: ONLY="Teil des Namens".
+// ---------------------------------------------------------------------------
+
+const TODAY = "2026-11-18";
+const MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+const dayHeading = (iso) => {
+  const [, m, d] = iso.split("-").map(Number);
+  return `${d}. ${MONTHS[m - 1]}`;
+};
+
+/** Befehl des echten Backends aufrufen (wie `invoke` in der App) */
+const inv = (cmd, args = {}) => backend.call(`/invoke/${cmd}`, JSON.stringify(args));
+const catId = async (name) => (name ? ((await inv("list_categories")).find((c) => c.name === name)?.id ?? null) : null);
+async function seedTask(title, date, { category = null, difficulty = null, duration = null, done = false } = {}) {
+  const t = await inv("create_task", { title, date, categoryId: await catId(category), difficulty, durationMin: duration });
+  if (done) await inv("set_task_done", { id: t.id, done: true });
+  return t;
+}
+/** Daily-Vorlage – die Instanz für heute entsteht sofort */
+async function seedDaily(title, { category = null, done = false, today = TODAY } = {}) {
+  const tpl = await inv("create_template", { title, categoryId: await catId(category) });
+  if (done) {
+    const inst = (await inv("list_day", { date: today })).find((t) => t.templateId === tpl.id);
+    await inv("set_task_done", { id: inst.id, done: true });
+  }
+  return tpl;
+}
+/** Grundausstattung: drei Routinen und drei Aufgaben für heute */
+async function seedBasics(today = TODAY) {
+  await seedDaily("Supplemente nehmen");
+  await seedDaily("Sport machen");
+  await seedDaily("Lesen", { category: "Privat" });
+  await seedTask("Mathe lernen", today, { category: "Schule", difficulty: 4, duration: 45 });
+  await seedTask("Einkaufen", today, { difficulty: 1, duration: 20 });
+  await seedTask("Bewerbung schreiben", today);
+}
+
+let navigating = false;
+/** frische Datenbank (optional mit Ausgangsdaten), frische Seite, helles Design, normale Fenstergröße */
+async function fresh(today, seed) {
+  navigating = true;
+  try {
+    await page.setViewportSize({ width: 1120, height: 760 });
+    await page.emulateMedia({ colorScheme: "light" });
+    if (!page.url().startsWith("http")) {
+      await page.goto(APP_URL);
+      await page.getByRole("heading", { level: 1 }).first().waitFor();
+    }
+    await wait(150);
+    await page.evaluate(() => localStorage.clear());
+    await backend.reset(today);
+    await setBrowserClock(page, backend.offsetMs());
+    if (seed) await seed();
+    await page.goto(APP_URL);
+    await page.getByRole("heading", { name: dayHeading(today) }).waitFor();
+  } finally {
+    navigating = false;
+  }
+}
+
+const scenarios = [];
+const scenario = (name, opts, run) => scenarios.push({ name, today: opts.today ?? TODAY, seed: opts.seed, run });
+
+scenario("Daily Aufgaben & Heute", {}, async () => {
   await nav("Daily Aufgaben").click();
   for (const t of ["Supplemente nehmen", "Sport machen", "Lesen"]) await addTask("Neue Daily Aufgabe, z. B. „Supplemente nehmen“", t);
   check((await main.getByRole("switch").count()) === 3, "3 Daily-Vorlagen angelegt");
@@ -114,7 +194,7 @@ try {
   await wait(250);
   await shot("05-daily-light");
 
-  console.log("Heute");
+  console.log("  · Heute");
   await nav("Heute").click();
   // auf die geladene Liste warten statt auf eine feste Zeit (langsamere Rechner, z. B. in der CI)
   await row("Lesen").waitFor();
@@ -149,25 +229,26 @@ try {
   check((await main.getByText("1/4").count()) === 1, "Fortschritt der Unteraufgaben 1/4");
   await shot("01-heute-aufgeklappt-light");
   // Schwierigkeit & Dauer
-  await main.getByRole("radio", { name: "Schwierigkeit 7" }).click();
+  await main.getByRole("radio", { name: "Schwierigkeit 4" }).click();
   await main.getByRole("button", { name: "45 min" }).click();
   await wait(250);
   await shot("01b-aufwand-light");
   await main.getByRole("button", { name: "Zuklappen", exact: true }).first().click();
   await wait(250);
   check(await isShown(row("Mathe lernen").getByText("45 min")), "Dauer wird in der Zeile angezeigt");
-  check(await isShown(row("Mathe lernen").getByTitle(/Schwierigkeit 7 von 10/)), "Schwierigkeit wird in der Zeile angezeigt");
+  check(await gone(row("Mathe lernen").getByTitle(/Schwierigkeit/)), "Schwierigkeit steht nur in den Details, nicht in der Zeile");
   // zweite Aufgabe: kurz und leicht
   await row("Einkaufen").getByText("Einkaufen", { exact: true }).click();
   await wait(250);
-  await main.getByRole("radio", { name: "Schwierigkeit 2" }).click();
+  await main.getByRole("radio", { name: "Schwierigkeit 1" }).click();
   await main.getByLabel("Eigene Dauer in Minuten").fill("20");
   await main.getByLabel("Eigene Dauer in Minuten").press("Enter");
   await wait(200);
   await main.getByRole("button", { name: "Zuklappen", exact: true }).first().click();
   await wait(250);
   check(await isShown(row("Einkaufen").getByText("20 min")), "Eigene Dauer gespeichert");
-  check(await isShown(main.getByText("≈ 1 h 5 min+")), "Geschätzte Gesamtzeit in der Listenzeile");
+  check(await isShown(main.getByText("≈ 1 h 5 min")), "Geschätzte Gesamtzeit in der Listenzeile");
+  check(await isShown(main.getByText("· 4 ohne Dauer")), "… mit der Zahl der Aufgaben ohne Dauer statt „+“");
   // Sortieren
   const order = async () => main.locator("[data-task-title]").evaluateAll((els) => els.map((e) => e.getAttribute("data-task-title")));
   await main.getByRole("button", { name: /^Sortierung:/ }).click();
@@ -221,8 +302,9 @@ try {
   check(await isShown(main.getByRole("button", { name: /Erledigt/ })), "Erledigt-Bereich erscheint");
   check(await isShown(page.getByText("1 / 6")), "Tagesfortschritt 1 / 6");
   await shot("02-heute-light");
+});
 
-  console.log("Verschieben");
+scenario("Verschieben", { seed: () => seedBasics() }, async () => {
   await row("Einkaufen").hover();
   await row("Einkaufen").getByRole("button", { name: "Aktionen", exact: true }).click();
   await page.getByRole("dialog").getByText("Auf morgen").click();
@@ -251,19 +333,35 @@ try {
   check((await gone(page.getByRole("dialog").getByText("Auf morgen"))), "Daily Aufgaben haben keine Verschieben-Option");
   check((await gone(page.getByRole("dialog").getByText(/Kategorie/))), "Kein „Kategorie“ mehr im …-Menü");
   await page.keyboard.press("Escape");
+});
 
-  console.log("Wochenübersicht");
+scenario("Wochenübersicht & Vorschläge", {
+  seed: async () => {
+    await seedDaily("Supplemente nehmen");
+    await seedDaily("Sport machen");
+    await seedDaily("Lesen", { category: "Privat" });
+    await seedTask("Mathe lernen", TODAY, { category: "Schule", difficulty: 4, duration: 45 });
+    await seedTask("Einkaufen", "2026-11-19");
+  },
+}, async () => {
   await nav("Wochenübersicht").click();
   await wait(300);
   await main.getByRole("button", { name: /^Do 19\./ }).click();
   await wait(300);
-  check(await isShown(row("Einkaufen")), "„Einkaufen“ erscheint am Donnerstag");
-  check((await main.getByTestId("daily-previews").getByTitle(/Daily Aufgabe/).count()) === 3, "Vorschau der 3 Daily Aufgaben für zukünftigen Tag");
+  check(await isShown(section("2026-11-19").locator('[data-task-title="Einkaufen"]')), "„Einkaufen“ erscheint am Donnerstag");
   {
+    const previews = section("2026-11-19").getByTestId("daily-previews");
+    check(await isShown(previews.getByText("3 Daily Aufgaben")), "Daily-Vorschau eines künftigen Tages: eine eingeklappte Zeile");
+    check((await previews.getByTitle(/Daily Aufgabe/).count()) === 0, "… die einzelnen Vorlagen erst nach dem Aufklappen");
+    await previews.getByRole("button").first().click();
+    await wait(350);
+    check((await previews.getByTitle(/Daily Aufgabe/).count()) === 3, "Aufgeklappt: Vorschau der 3 Daily Aufgaben");
     const taskY = (await row("Einkaufen").boundingBox()).y;
-    const previewY = (await main.getByTestId("daily-previews").boundingBox()).y;
+    const previewY = (await previews.boundingBox()).y;
     check(taskY < previewY, "Tagesspezifische Aufgaben stehen über der Daily-Vorschau");
   }
+  await openDay("2026-11-19");
+  check(await isShown(main.getByRole("heading", { name: /Donnerstag, 19\. November/ })), "Klick auf den Tageskopf öffnet den Tag");
   // Notiz für einen zukünftigen Tag (Erinnerung) – ohne Stimmung
   check((await gone(main.getByRole("radiogroup", { name: "Stimmung" }))), "Keine Stimmung für zukünftige Tage");
   await main.getByTestId("day-note").locator("textarea").fill("Zahnarzt um 10 Uhr – Versichertenkarte mitnehmen");
@@ -309,6 +407,7 @@ try {
     const option = list.locator('[data-preset-title="Mathe lernen"]');
     check(await isShown(option), "Frühere Aufgabe „Mathe lernen“ wird beim Tippen vorgeschlagen");
     check(await isShown(option.getByText("45 min")), "Vorschlag zeigt die frühere Dauer");
+    check(await isShown(option.getByTitle(/Schwierigkeit 4 von 5/)), "… und die frühere Schwierigkeit (1–5)");
     await shot("03b-vorschlag-light");
     await input.press("Escape");
     await wait(150);
@@ -321,7 +420,7 @@ try {
     const copy = row("Mathe lernen");
     check(await isShown(copy), "Übernommener Vorschlag legt „Mathe lernen“ an");
     check(await isShown(copy.getByText("45 min")), "Dauer übernommen");
-    check(await isShown(copy.getByTitle(/Schwierigkeit 7 von 10/)), "Schwierigkeit übernommen");
+    check((await inv("list_day", { date: "2026-11-20" })).some((t) => t.title === "Mathe lernen" && t.difficulty === 4), "Schwierigkeit übernommen");
     check(await isShown(copy.getByText("Schule")), "Kategorie übernommen");
     check((await input.inputValue()) === "" && (await gone(list)), "Eingabe danach leer, Vorschläge zu");
     await input.fill("Mathe lernen");
@@ -338,8 +437,9 @@ try {
     }
     check((await gone(main.locator('[data-task-title="Mathe lernen"]'))), "Testaufgaben wieder gelöscht");
   }
+});
 
-  console.log("Allgemeine Aufgaben");
+scenario("Allgemeine Aufgaben, Löschen + Rückgängig", {}, async () => {
   await nav("Allgemein").click();
   await wait(250);
   await addTask("Neue allgemeine Aufgabe", "Fahrrad reparieren");
@@ -381,16 +481,15 @@ try {
   check(await isShown(row("Fahrrad reparieren").getByText("0/1")), "Kopie enthält Unteraufgaben (unerledigt)");
   await main.getByRole("checkbox", { name: /„Fahrrad reparieren“ als erledigt/ }).click();
   await wait(700);
-  if (process.env.DEBUG_HANG) {
-    const alive = await Promise.race([page.evaluate(() => "ok"), new Promise((r) => setTimeout(() => r("HÄNGT"), 3000))]);
-    console.log("    Seite reagiert:", alive);
-    await shot("zz-debug");
-  }
+  check(
+    await isShown(page.locator("[aria-live]").getByText("Auch „Fahrrad reparieren“ in Allgemein abhaken?")),
+    "Kopie erledigt: Meldung fragt, ob das Original in Allgemein auch abgehakt werden soll",
+  );
   await nav("Allgemein").click();
   await wait(250);
-  check((await gone(main.getByRole("button", { name: /Erledigt/ }))), "Original bleibt unerledigt, wenn die Kopie erledigt wird");
+  check((await gone(main.getByRole("button", { name: /Erledigt/ }))), "Meldung ignoriert: Original bleibt unerledigt");
 
-  console.log("Löschen + Rückgängig");
+  console.log("  · Löschen + Rückgängig");
   await row("Dokumente sortieren").hover();
   await row("Dokumente sortieren").getByRole("button", { name: "Aktionen", exact: true }).click();
   await page.getByRole("dialog").getByText("Löschen").click();
@@ -399,8 +498,9 @@ try {
   await page.getByRole("button", { name: "Rückgängig" }).last().click();
   await wait(300);
   check(await isShown(row("Dokumente sortieren")), "Rückgängig stellt die Aufgabe wieder her");
+});
 
-  console.log("Kategorien");
+scenario("Kategorien", { seed: () => seedTask("Mathe lernen", TODAY, { category: "Schule" }) }, async () => {
   await nav("Einstellungen").click();
   await wait(250);
   await main.getByPlaceholder("Neue Kategorie").fill("Uni");
@@ -417,12 +517,14 @@ try {
   await nav("Heute").click();
   await wait(250);
   check(await isShown(row("Mathe lernen").getByText("Projekte")), "Aufgabe wurde der Ersatzkategorie zugeordnet");
+});
 
-  console.log("Dark Mode");
+scenario("Dunkles Design & Neu laden", { seed: () => seedBasics() }, async () => {
   await nav("Einstellungen").click();
   await main.getByRole("radio", { name: "Dunkel" }).click();
   await wait(300);
   check(await page.evaluate(() => document.documentElement.classList.contains("dark")), "Dark Mode aktiv");
+  check((await main.getByLabel("„Tag abschließen“ anbieten ab").inputValue()) === "20", "„Tag abschließen“: Standard ab 20 Uhr");
   await shot("12-einstellungen-dark");
   await nav("Heute").click();
   await wait(300);
@@ -453,13 +555,25 @@ try {
   await wait(300);
   await shot("14-allgemein-dark");
 
-  console.log("Neu laden (Persistenz der Einstellungen)");
+  console.log("  · Neu laden (Persistenz der Einstellungen)");
   await page.reload();
   await page.getByRole("heading", { name: "18. November" }).waitFor();
   check(await page.evaluate(() => document.documentElement.classList.contains("dark")), "Dark Mode bleibt nach Neustart");
   check((await row("Sport machen").count()) === 1, "Keine doppelten Daily Aufgaben nach Neustart");
+});
 
-  console.log("Tageswechsel");
+scenario("Tageswechsel, Tagesnotiz & Überspringen", {
+  seed: async () => {
+    await seedDaily("Supplemente nehmen", { done: true });
+    await seedDaily("Sport machen");
+    await seedDaily("Lesen", { category: "Privat" });
+    await seedTask("Mathe lernen", TODAY, { category: "Schule" });
+    await seedTask("Einkaufen", TODAY);
+    await seedTask("Bewerbung schreiben", TODAY);
+    // im Voraus für morgen notiert
+    await inv("set_day_note_text", { date: "2026-11-19", text: "Zahnarzt um 10 Uhr – Versichertenkarte mitnehmen" });
+  },
+}, async () => {
   await backend.today("2026-11-19");
   await setBrowserClock(page, backend.offsetMs());
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -472,7 +586,7 @@ try {
   check(!(await main.getByText("Sport machen").count() > 1), "Verpasste Daily Aufgaben werden nicht nachgeholt");
   await shot("15-tageswechsel-dark");
 
-  console.log("Tagesnotiz & Stimmung");
+  console.log("  · Tagesnotiz & Stimmung");
   check(await isShown(main.getByTestId("note-reminder").getByText(/Zahnarzt um 10 Uhr/)), "Erinnerung an die im Voraus geschriebene Notiz");
   await main.getByTestId("note-reminder").click();
   await wait(700);
@@ -498,7 +612,7 @@ try {
   await main.getByText("Offen von früheren Tagen").click();
   await wait(300);
 
-  console.log("Überspringen");
+  console.log("  · Überspringen");
   const overdueBox = main.locator("section").filter({ hasText: "Offen von früheren Tagen" });
   const overdueRows = overdueBox.locator("[data-task-title]");
   const nOverdue = await overdueRows.count();
@@ -552,6 +666,7 @@ try {
   await wait(200);
   await main.getByRole("button", { name: /^Mi 18\./ }).click();
   await wait(300);
+  await openDay("2026-11-18");
   check((await row("Supplemente nehmen").count()) === 1, "Erledigte Daily Aufgabe von gestern bleibt");
   check((await gone(row("Lesen"))), "Unerledigte Daily Aufgabe von gestern wurde entfernt");
   const skippedRow = main.getByTestId("section-nicht-gemacht").locator(`[data-task-title="${skipTitle}"]`);
@@ -560,16 +675,21 @@ try {
   await page.getByRole("dialog").getByRole("button", { name: "Wieder öffnen" }).click();
   await wait(400);
   check((await gone(skippedRow)) && (await row(skipTitle).count()) === 1, "„Wieder öffnen“ macht sie wieder offen");
+});
 
-  console.log("In Arbeit & Zeitmessung");
+scenario("In Arbeit & Zeitmessung", {
+  today: "2026-11-19",
+  seed: async () => {
+    await seedDaily("Supplemente nehmen", { today: "2026-11-19" });
+    await seedDaily("Sport machen", { today: "2026-11-19" });
+    await seedDaily("Lesen", { today: "2026-11-19" });
+    await seedTask("Bewerbung schreiben", "2026-11-18");
+    await seedTask("Neues Buch kaufen", null);
+    await seedTask("Zahnarzt anrufen", "2026-11-21");
+  },
+}, async () => {
   await nav("Heute").click();
   await wait(350);
-  const inWork = main.getByTestId("section-in-arbeit").locator("[data-task-title]");
-  const play = async (title) => {
-    await row(title).first().hover();
-    await row(title).first().getByRole("button", { name: `An „${title}“ arbeiten` }).click();
-    await wait(400);
-  };
   await play("Lesen");
   check((await inWork.count()) === 1 && (await inWork.first().getAttribute("data-task-title")) === "Lesen", "Gestartete Aufgabe steht oben unter „In Arbeit“");
   check(await isShown(page.getByTestId("work-indicator").getByText("Lesen")), "Hinweis in der Seitenleiste");
@@ -702,8 +822,9 @@ try {
   await main.getByTestId("section-in-arbeit").getByRole("button", { name: "Aktionen" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Nicht mehr in Arbeit" }).click();
   await wait(300);
+});
 
-  console.log("Mehrfachauswahl");
+scenario("Mehrfachauswahl", {}, async () => {
   {
     await nav("Heute").click();
     await wait(300);
@@ -748,24 +869,30 @@ try {
     await wait(200);
     check((await gone(bar)), "Klick daneben hebt die Auswahl auf");
   }
+});
 
-  console.log("Kategorie fürs Eingabefeld bleibt");
+scenario("Kategorie fürs Eingabefeld bleibt", {}, async () => {
   {
     await nav("Wochenübersicht").click();
     await wait(300);
-    await main.getByRole("button", { name: "Kategorie für neue Aufgabe" }).click();
+    // in der Wochenliste hat jeder Tag seine Zeile „+ Aufgabe“ – die Kategorie gilt für alle
+    await main.getByRole("button", { name: "Kategorie für neue Aufgabe" }).first().click();
     await page.getByRole("dialog").getByRole("button", { name: "Sport" }).click();
     await main.getByRole("button", { name: /^Sa 21\./ }).click();
     await wait(300);
-    check(await isShown(main.getByRole("button", { name: "Kategorie für neue Aufgabe" }).getByText("Sport")), "Kategorie bleibt beim Tageswechsel gewählt");
+    check(
+      await isShown(section("2026-11-21").getByRole("button", { name: "Kategorie für neue Aufgabe" }).getByText("Sport")),
+      "Kategorie gilt für alle Tage der Woche",
+    );
     await nav("Allgemein").click();
     await wait(300);
     check(await isShown(main.getByRole("button", { name: "Kategorie für neue Aufgabe" }).getByText("Sport")), "… und in anderen Ansichten");
     await main.getByRole("button", { name: "Kategorie für neue Aufgabe" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Keine Kategorie" }).click();
   }
+});
 
-  console.log("Klicken, Umbenennen, Rechtsklick, Auch morgen, Woanders hin");
+scenario("Klicken, Umbenennen, Rechtsklick, Auch morgen, Woanders hin", { seed: () => seedDaily("Lesen") }, async () => {
   {
     await nav("Heute").click();
     await wait(300);
@@ -854,18 +981,20 @@ try {
       (await main.locator(`[data-template-title="${dailyTitle.replace(" (Buch)", "")}"] [aria-expanded="true"]`).count()) === 1,
       `Klick auf „Daily“ öffnet die Vorlage „${dailyTitle}“`,
     );
-    // Ziehen in der Wochenübersicht: ⌥ kopiert, „Allgemein“ als Ablagefeld
+    // Ziehen in der Wochenübersicht: ⌥ kopiert, „Allgemein“ als Ablagefeld, Tage der Liste nehmen Aufgaben an
     await nav("Wochenübersicht").click();
     await wait(300);
-    await addTask("Neue Aufgabe für heute", "Zieh-Test");
+    await addTask("Aufgabe für heute", "Zieh-Test");
+    const today = section(TODAY);
+    const inToday = () => today.locator('[data-task-title="Zieh-Test"]');
     const drag = async (target, alt) => {
-      const sb = await settledBox(row("Zieh-Test"));
+      const sb = await settledBox(inToday());
       const tb = await settledBox(target);
       await page.mouse.move(sb.x + 80, sb.y + sb.height / 2);
       await page.mouse.down();
       if (alt) await page.keyboard.down("Alt");
       await page.mouse.move(sb.x + 90, sb.y + sb.height / 2 - 15, { steps: 4 });
-      await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2, { steps: 12 });
+      await page.mouse.move(tb.x + tb.width / 2, tb.y + Math.min(tb.height / 2, 30), { steps: 12 });
       await wait(150);
       const badgeShown = (await page.getByTestId("drag-copy-badge").count()) === 1;
       await page.mouse.up();
@@ -875,25 +1004,26 @@ try {
     };
     const sat = main.getByRole("button", { name: /^Sa 21\./ });
     check(await drag(sat, true), "⌥ beim Ziehen zeigt „+ Kopie“");
-    check((await row("Zieh-Test").count()) === 1, "⌥-Ziehen auf einen Tag kopiert (Original bleibt)");
-    check(!(await drag(main.getByTestId("general-target"), false)), "Ohne ⌥ kein „+ Kopie“");
-    check((await gone(row("Zieh-Test"))), "Auf „Allgemein“ gezogen: verschoben");
+    check(
+      (await inToday().count()) === 1 && (await section("2026-11-21").locator('[data-task-title="Zieh-Test"]').count()) === 1,
+      "⌥-Ziehen auf einen Tag kopiert (Original bleibt, Kopie steht am Samstag)",
+    );
+    // in der Liste auf einen anderen Tag ziehen = dorthin verschieben
+    check(!(await drag(section("2026-11-20"), false)), "Ohne ⌥ kein „+ Kopie“");
+    check(
+      (await gone(inToday())) && (await isShown(section("2026-11-20").locator('[data-task-title="Zieh-Test"]'))),
+      "In der Wochenliste auf einen anderen Tag gezogen: dorthin verschoben",
+    );
+    await addTask("Aufgabe für heute", "Zieh-Test");
+    await drag(main.getByTestId("general-target"), false);
+    check(await gone(inToday()), "Auf „Allgemein“ gezogen: verschoben");
     await main.getByTestId("general-target").click();
     await wait(300);
     check((await row("Zieh-Test").count()) === 1, "Klick auf „Allgemein“ öffnet Allgemein – dort liegt die Aufgabe");
-    await row("Zieh-Test").locator("[data-title-text]").click({ button: "right" });
-    await menu.getByRole("button", { name: "Löschen" }).click();
-    await nav("Wochenübersicht").click();
-    await wait(200);
-    await sat.click();
-    await wait(300);
-    check((await row("Zieh-Test").count()) === 1, "Kopie steht am Samstag");
-    await row("Zieh-Test").locator("[data-title-text]").click({ button: "right" });
-    await menu.getByRole("button", { name: "Löschen" }).click();
-    await wait(300);
   }
+});
 
-  console.log("Daily über Mitternacht in Arbeit");
+scenario("Daily über Mitternacht in Arbeit", { today: "2026-11-19", seed: () => seedDaily("Lesen", { today: "2026-11-19" }) }, async () => {
   {
     await nav("Heute").click();
     await wait(300);
@@ -919,10 +1049,20 @@ try {
     await page.locator("body").click({ position: { x: 600, y: 700 } });
     await page.keyboard.press("ArrowLeft");
     await wait(400);
+    // ← wählt in der Wochenliste den Vortag; der Tageskopf öffnet ihn mit allem
+    check(await isShown(section("2026-11-19")), "← springt in der Wochenliste zum Vortag");
+    await openDay("2026-11-19");
     check(await isShown(main.getByTestId("section-erledigt").locator('[data-task-title="Lesen"]')), "… und steht am Donnerstag unter „Erledigt“");
   }
+});
 
-  console.log("„In Arbeit“ per Ziehen beenden");
+scenario("„In Arbeit“ per Ziehen beenden", {
+  seed: async () => {
+    await seedDaily("Supplemente nehmen");
+    await seedTask("Mathe lernen", TODAY);
+    await seedTask("Einkaufen", TODAY);
+  },
+}, async () => {
   {
     await nav("Heute").click();
     await wait(300);
@@ -964,8 +1104,9 @@ try {
     const after = await order();
     check((await gone(main.getByTestId("section-in-arbeit"))) && after.indexOf("Supplemente nehmen") === 1, `Auf eine offene Aufgabe gezogen: steht an dieser Stelle (${after.slice(0, 3).join(", ")})`);
   }
+});
 
-  console.log("Schmales Fenster");
+scenario("Schmales Fenster", { seed: () => seedBasics() }, async () => {
   await page.setViewportSize({ width: 780, height: 620 });
   await nav("Heute").click();
   await wait(350);
@@ -980,15 +1121,233 @@ try {
   await nav("Wochenübersicht").click();
   await wait(300);
   await shot("17-schmal-woche-light");
+});
 
-  console.log("Statistik (mit 4 Monaten Demo-Verlauf)");
+scenario("Wochenübersicht als Liste", {
+  seed: async () => {
+    await seedTask("Mathe lernen", TODAY, { duration: 45 });
+    await seedTask("Arzttermin", "2026-11-20", { duration: 30 });
+    await seedTask("Bericht schreiben", "2026-11-20", { duration: 60 });
+  },
+}, async () => {
+  await nav("Wochenübersicht").click();
+  await wait(300);
+  check((await main.getByTestId("week-day").count()) === 7, "Die 7 Tage stehen untereinander");
+  const fri = section("2026-11-20");
+  check(await isShown(fri.getByText("2 offen")), "Tageskopf mit Anzahl …");
+  check(await isShown(fri.getByText("≈ 1 h 30 min")), "… geplanter Zeit …");
+  check(await isShown(fri.getByText("in 2 Tagen")), "… und Abstand zu heute");
+  await fri.getByPlaceholder("Aufgabe für Freitag").fill("Präsentation üben");
+  await fri.getByPlaceholder("Aufgabe für Freitag").press("Enter");
+  await wait(300);
+  check(await isShown(fri.locator('[data-task-title="Präsentation üben"]')), "„+ Aufgabe für Freitag“ legt sie am Freitag an");
+  const before = (await section("2026-11-24").boundingBox()).y;
+  await main.getByRole("button", { name: /^Di 24\./ }).click();
+  await wait(800);
+  const after = (await section("2026-11-24").boundingBox()).y;
+  check(before > 760 && after < 700, `Klick in der Leiste springt zum Tag (${Math.round(before)} → ${Math.round(after)} px)`);
+  check(await isShown(main.getByRole("button", { name: /^So 22\./ })), "Die Leiste bleibt beim Scrollen sichtbar");
+  await shot("08-woche-liste-light");
+  await openDay("2026-11-20");
+  check(await isShown(main.getByTestId("day-note")), "Geöffneter Tag zeigt die Notiz zum Tag …");
+  check(await isShown(main.getByPlaceholder("Neue Aufgabe für diesen Tag")), "… und die große Eingabe");
+  await main.getByRole("button", { name: "Woche", exact: true }).click();
+  await wait(300);
+  check((await main.getByTestId("week-day").count()) === 7, "„← Woche“ führt zurück zur Liste");
+});
+
+scenario("Routinen an Wochentagen", { seed: () => seedDaily("Sport machen") }, async () => {
+  await nav("Daily Aufgaben").click();
+  await wait(300);
+  check(await isShown(main.getByRole("heading", { name: "Deine Routinen" })), "Überschrift „Deine Routinen“");
+  await main.getByText("Sport machen", { exact: true }).click();
+  await wait(300);
+  const days = main.getByRole("group", { name: "Wochentage" });
+  check((await days.locator('[aria-pressed="true"]').count()) === 7, "Neue Routine: jeden Tag");
+  for (const d of ["Di", "Do", "Sa", "So"]) {
+    await days.getByRole("button", { name: d, exact: true }).click();
+    await wait(200);
+  }
+  check((await inv("list_templates"))[0].weekdays === (1 | 4 | 16), "Nur Mo, Mi, Fr gespeichert");
+  check(await isShown(main.locator('[data-template-title="Sport machen"]').getByTitle("An diesen Wochentagen")), "Die Tage stehen an der Routine");
+  for (const d of ["Mo", "Mi"]) {
+    await days.getByRole("button", { name: d, exact: true }).click();
+    await wait(200);
+  }
+  await days.getByRole("button", { name: "Fr", exact: true }).click();
+  await wait(250);
+  check((await inv("list_templates"))[0].weekdays === 16, "Der letzte Tag bleibt gewählt");
+  await days.getByRole("button", { name: "Mo", exact: true }).click();
+  await wait(250);
+  await shot("05b-routine-wochentage-light");
+  await nav("Wochenübersicht").click();
+  await wait(300);
+  check((await section("2026-11-19").getByTestId("daily-previews").count()) === 0, "Donnerstag: keine Vorschau (nicht gewählt)");
+  check(await isShown(section("2026-11-20").getByTestId("daily-previews").getByText("1 Daily Aufgabe")), "Freitag: Vorschau der Routine");
+  check((await section(TODAY).locator('[data-task-title="Sport machen"]').count()) === 1, "Die heutige Aufgabe bleibt (Änderungen gelten ab morgen)");
+});
+
+scenario("Tastatur", {
+  seed: async () => {
+    for (const t of ["Eins", "Zwei", "Drei", "Vier"]) await seedTask(t, TODAY);
+  },
+}, async () => {
+  const focused = () => page.evaluate(() => document.activeElement?.closest("[data-task-title]")?.getAttribute("data-task-title") ?? null);
+  const order = () => main.locator("[data-task-title]").evaluateAll((els) => els.map((e) => e.getAttribute("data-task-title")));
+  await main.getByRole("heading", { level: 1 }).click();
+  await page.keyboard.press("ArrowDown");
+  check((await focused()) === "Eins", "↓ wählt die erste Aufgabe");
+  await page.keyboard.press("ArrowDown");
+  check((await focused()) === "Zwei", "↓ wählt die nächste");
+  await page.keyboard.press("Alt+ArrowUp");
+  await wait(500);
+  check((await order()).slice(0, 2).join("|") === "Zwei|Eins" && (await focused()) === "Zwei", "⌥↑ verschiebt sie nach oben, sie bleibt gewählt");
+  await page.keyboard.press(" ");
+  await wait(900);
+  check(await isShown(main.getByTestId("section-erledigt").locator('[data-task-title="Zwei"]')), "Leertaste hakt ab");
+  check((await focused()) === "Eins", "… und wählt die nächste Aufgabe");
+  await page.keyboard.press("Meta+ArrowRight");
+  await wait(500);
+  check((await gone(row("Eins"))) && (await isShown(page.locator("[aria-live]").getByText("Verschoben auf morgen"))), "⌘→ verschiebt auf morgen");
+  check((await focused()) === "Drei", "… weiter mit der nächsten");
+  await page.keyboard.press("s");
+  await wait(500);
+  check(await isShown(main.getByTestId("section-in-arbeit").locator('[data-task-title="Drei"]')), "S startet die Aufgabe");
+  await row("Vier").locator("[data-task-row]").focus();
+  await page.keyboard.press("Backspace");
+  await wait(400);
+  check((await gone(row("Vier"))) && (await isShown(page.locator("[aria-live]").getByText("„Vier“ gelöscht"))), "⌫ löscht – mit Rückgängig");
+  await page.locator("[aria-live]").getByRole("button", { name: "Rückgängig" }).last().click();
+  await wait(400);
+  check(await isShown(row("Vier")), "Rückgängig holt sie zurück");
+});
+
+scenario("Tag abschließen", {
+  seed: async () => {
+    await inv("set_setting", { key: "day_close_hour", value: "0" }); // im Test zu jeder Uhrzeit
+    await seedTask("Wäsche waschen", TODAY);
+    await seedTask("Bericht schreiben", TODAY);
+    await seedTask("Steuer", TODAY);
+    await seedDaily("Lesen");
+  },
+}, async () => {
+  const btn = main.getByTestId("day-close-button");
+  check(await isShown(btn), "„Tag abschließen“ erscheint ab der eingestellten Uhrzeit");
+  await btn.click();
+  const dlg = page.getByTestId("day-close");
+  const item = (t) => dlg.locator(`[data-close-title="${t}"]`);
+  check(await isShown(dlg), "Die Karte öffnet sich");
+  check((await dlg.locator("[data-close-title]").count()) === 4, "Alle offenen Aufgaben stehen darin");
+  check((await item("Lesen").getByRole("button", { name: "Morgen" }).count()) === 0, "Daily: nur Überspringen");
+  await item("Wäsche waschen").getByRole("button", { name: "Morgen" }).click();
+  await wait(300);
+  check(await isShown(item("Wäsche waschen").getByText("→ morgen")), "Morgen: verschoben");
+  await item("Bericht schreiben").getByRole("button", { name: "Überspringen" }).click();
+  await wait(300);
+  await item("Bericht schreiben").getByRole("button", { name: /Rückgängig/ }).click();
+  await wait(300);
+  check(await isShown(item("Bericht schreiben").getByRole("button", { name: "Überspringen" })), "Rückgängig direkt in der Karte");
+  await item("Steuer").getByRole("button", { name: "Allgemein" }).click();
+  await dlg.getByRole("radio", { name: "Stimmung: Gut" }).click();
+  await wait(400);
+  await shot("15e-tag-abschliessen-light");
+  await dlg.getByRole("button", { name: "Fertig" }).click();
+  await wait(300);
+  check(await gone(dlg), "„Fertig“ schließt die Karte");
+  const notDone = main.getByTestId("section-nicht-gemacht");
+  check(
+    (await isShown(notDone.locator('[data-postponed-title="Wäsche waschen"]'))) && (await isShown(notDone.locator('[data-postponed-title="Steuer"]'))),
+    "Verschobenes zählt heute ehrlich als nicht gemacht",
+  );
+  check(await isShown(row("Bericht schreiben")), "Nicht Angefasstes bleibt offen");
+  check(
+    (await main.getByTestId("day-note").getByRole("radio", { name: "Stimmung: Gut" }).getAttribute("aria-checked")) === "true",
+    "Die Stimmung aus der Karte steht auch unten in Heute",
+  );
+  await nav("Einstellungen").click();
+  await wait(300);
+  await main.getByLabel("„Tag abschließen“ anbieten ab").selectOption("21");
+  await wait(300);
+  check((await inv("app_init")).settings.day_close_hour === "21", "Uhrzeit in den Einstellungen änderbar");
+});
+
+scenario("Kleinigkeiten: Kategorie anlegen, gemessene Dauer, drittes Verschieben, Allgemein abhaken", {
+  seed: async () => {
+    for (const [d, min] of [["2026-11-16", 80], ["2026-11-17", 100]]) {
+      const t = await seedTask("Gym", d, { duration: 60, done: true });
+      await backend.exec(
+        `INSERT INTO work_sessions (task_id, started_at, ended_at, manual_sec, day) VALUES (${t.id}, '${d}T10:00:00.000Z', '${d}T10:00:00.000Z', ${min * 60}, '${d}');`,
+      );
+    }
+    const s = await seedTask("Steuererklärung", TODAY);
+    await backend.exec(
+      `INSERT INTO postponements (task_id, from_date, to_date, created_at) VALUES (${s.id}, '2026-11-16', '2026-11-17', 'x'), (${s.id}, '2026-11-17', '2026-11-18', 'x');`,
+    );
+    const g = await seedTask("Fahrrad reparieren", null);
+    await inv("copy_task", { id: g.id, date: TODAY });
+    // 8 gemessene Aufgaben: geschätzt 30 min, gebraucht 45 min → Schätzfaktor 1,5
+    for (let i = 0; i < 8; i++) {
+      const t = await seedTask(`Messung ${i + 1}`, "2026-11-10", { duration: 30, done: true });
+      await backend.exec(
+        `INSERT INTO work_sessions (task_id, started_at, ended_at, manual_sec, day) VALUES (${t.id}, '2026-11-10T10:00:00.000Z', '2026-11-10T10:00:00.000Z', 2700, '2026-11-10');`,
+      );
+    }
+  },
+}, async () => {
+  // gemessene Dauer im Vorschlag
+  const input = main.getByPlaceholder("Neue Aufgabe für heute");
+  await input.fill("gym");
+  await wait(300);
+  const option = main.getByTestId("task-suggestions").locator('[data-preset-title="Gym"]');
+  check(await isShown(option.getByText("1 h 30 · Ø gemessen (2×)")), "Vorschlag zeigt den Durchschnitt der gemessenen Male");
+  await shot("03c-vorschlag-gemessen-light");
+  await input.press("ArrowDown");
+  await input.press("Enter");
+  await wait(300);
+  check(await isShown(row("Gym").getByText("1 h 30")), "Übernommen wird die gemessene Dauer");
+  await row("Gym").getByText("Gym", { exact: true }).click();
+  await wait(300);
+  await main.getByRole("button", { name: "45 min" }).click();
+  await wait(250);
+  // Kategorie direkt in der Aufgabe anlegen
+  await main.getByRole("button", { name: "Neu", exact: true }).click();
+  await main.getByLabel("Name der neuen Kategorie").fill("Garten");
+  await main.getByLabel("Name der neuen Kategorie").press("Enter");
+  await wait(400);
+  check((await main.getByRole("button", { name: "Garten" }).getAttribute("aria-pressed")) === "true", "Neue Kategorie direkt in der Aufgabe angelegt und gewählt");
+  await main.getByRole("button", { name: "Zuklappen", exact: true }).click();
+  await wait(250);
+  check(await isShown(row("Gym").getByText("45 min")), "Dauer lässt sich danach wie immer überschreiben");
+  check(await isShown(row("Gym").getByText("Garten")), "… und die neue Kategorie steht an der Aufgabe");
+  // persönlicher Schätzfaktor: neben der geplanten auch die realistische Zeit
+  const realistic = main.getByTestId("realistic-time");
+  check(await isShown(realistic), "Realistische Zeit mit dem persönlichen Schätzfaktor");
+  check(/realistisch ≈ 1 h 10 min/.test(await realistic.textContent()), `… 45 min × 1,5 ≈ 1 h 10 min (${await realistic.textContent()})`);
+  // drittes Verschieben
+  await row("Steuererklärung").locator("[data-title-text]").click({ button: "right" });
+  await page.getByRole("dialog").getByRole("button", { name: "Auf morgen" }).click();
+  await wait(500);
+  const toasts = page.locator("[aria-live]");
+  check(await isShown(toasts.getByText(/Schon 3× verschoben/)), "Beim dritten Verschieben: Hinweis in der Meldung");
+  await shot("02c-drittes-verschieben-light");
+  await toasts.getByRole("button", { name: "Überspringen" }).click();
+  await wait(500);
+  check(
+    await isShown(main.getByTestId("section-nicht-gemacht").locator('[data-task-title="Steuererklärung"]')),
+    "„Überspringen“: zurück auf heute und dort bewusst nicht gemacht",
+  );
+  // eingeplante Kopie erledigt → Original in Allgemein auch abhaken
+  await main.getByRole("checkbox", { name: /„Fahrrad reparieren“ als erledigt/ }).click();
+  await wait(900);
+  await toasts.getByRole("button", { name: "Abhaken" }).click();
+  await wait(400);
+  await nav("Allgemein").click();
+  await wait(300);
+  check(await isShown(main.getByTestId("section-erledigt").locator('[data-task-title="Fahrrad reparieren"]')), "„Abhaken“ in der Meldung hakt das Original in Allgemein ab");
+});
+
+scenario("Statistik (mit 4 Monaten Demo-Verlauf)", { seed: () => backend.exec(demoSql(TODAY, 125)) }, async () => {
   await page.setViewportSize({ width: 1180, height: 820 });
-  await page.evaluate(() => localStorage.clear());
-  await backend.reset("2026-11-18");
-  await setBrowserClock(page, backend.offsetMs());
-  await backend.exec(demoSql("2026-11-18", 125));
-  await page.reload();
-  await page.getByRole("heading", { name: "18. November" }).waitFor();
   await nav("Statistik").click();
   await page.getByText("Aktuelle Serie").first().waitFor();
   await wait(500);
@@ -1079,6 +1438,26 @@ try {
   await wait(400);
   check(await isShown(main.getByTestId("capacity-hint")), "Hinweis „mehr als sonst“ bei deutlich zu viel geplant");
   check(/meist ≈/.test(await main.getByTestId("capacity-hint").textContent()), "… mit typischer Tagesmenge");
+  await nav("Wochenübersicht").click();
+  await wait(500);
+  check(await isShown(main.getByTestId("overplanned-marker").first()), "Überplanter Tag ist in der Tagesleiste markiert");
+  await nav("Statistik").click();
+  await page.getByText("Aktuelle Serie").first().waitFor();
+  await wait(400);
+  {
+    const card = main.getByTestId("recurring-card");
+    await card.scrollIntoViewIfNeeded();
+    const first = card.locator("[data-recurring-title]").filter({ has: page.getByRole("button", { name: /Als Daily anlegen/ }) }).first();
+    const title = await first.getAttribute("data-recurring-title");
+    await first.hover();
+    await first.getByRole("button", { name: /Als Daily anlegen/ }).click();
+    await wait(600);
+    check(
+      (await isShown(main.getByRole("heading", { name: "Deine Routinen" }))) &&
+        (await isShown(main.locator(`[data-template-title="${title}"]`).getByRole("group", { name: "Wochentage" }))),
+      `„Als Daily anlegen“ öffnet die neue Routine „${title}“ mit der Wochentag-Auswahl`,
+    );
+  }
 
   await nav("Einstellungen").click();
   await main.getByRole("radio", { name: "Dunkel" }).click();
@@ -1089,8 +1468,9 @@ try {
   await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 1000));
   await wait(300);
   await shot("26-stats-dark-2");
+});
 
-  console.log("Datenschutz & Speicherplatz");
+scenario("Datenschutz & Speicherplatz", { seed: () => backend.exec(demoSql(TODAY, 125)) }, async () => {
   await nav("Einstellungen").click();
   await wait(300);
   await main.getByRole("radio", { name: "3 Monate" }).click();
@@ -1106,13 +1486,27 @@ try {
   await wait(200);
   check(await isShown(page.getByRole("alertdialog").getByText("Alle Sicherungen löschen?")), "Sicherheitsabfrage vor dem Löschen aller Sicherungen");
   await page.getByRole("alertdialog").getByRole("button", { name: "Abbrechen" }).click();
+});
 
+const ONLY = process.env.ONLY?.toLowerCase();
+const failedScenarios = [];
+try {
+  for (const s of scenarios) {
+    if (ONLY && !s.name.toLowerCase().includes(ONLY)) continue;
+    console.log(s.name);
+    const before = failures;
+    try {
+      await fresh(s.today, s.seed);
+      await s.run();
+    } catch (e) {
+      failures++;
+      console.log(`  ✗ ABBRUCH: ${String(e?.message ?? e).split("\n")[0]}`);
+      await shot(`zz-fehler-${s.name.replace(/[^a-zA-Z0-9äöüÄÖÜß]+/g, "-")}`).catch(() => {});
+    }
+    if (failures > before) failedScenarios.push(s.name);
+  }
   check(errors.length === 0, `Keine JavaScript-Fehler (${errors.length})`);
   errors.forEach((e) => console.log("    ", e));
-} catch (e) {
-  failures++;
-  console.error("ABBRUCH:", e);
-  await shot("zz-fehler").catch(() => {});
 } finally {
   await browser.close();
   server.kill();
@@ -1121,4 +1515,5 @@ try {
 }
 
 console.log(`\n${passed} bestanden, ${failures} fehlgeschlagen`);
+if (failedScenarios.length) console.log(`Betroffene Szenarien: ${failedScenarios.join(" · ")}`);
 process.exit(failures ? 1 : 0);

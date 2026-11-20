@@ -5,4 +5,8 @@ export type Template = { id: number, title: string, notes: string, categoryId: n
 /**
  * gelöscht – nur noch für Statistik und Erkenntnisse vorhanden
  */
-deleted: boolean, };
+deleted: boolean, 
+/**
+ * Wochentage als Bitmaske: Bit 0 = Montag … Bit 6 = Sonntag (127 = jeden Tag)
+ */
+weekdays: number, };

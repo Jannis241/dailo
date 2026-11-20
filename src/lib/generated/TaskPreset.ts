@@ -16,4 +16,13 @@ date: string | null,
 /**
  * wie oft es Aufgaben mit diesem Titel gibt
  */
-uses: number, };
+uses: number, 
+/**
+ * Ø gemessene Dauer der letzten (bis zu 5) erledigten Male mit Zeitmessung,
+ * auf 5 Minuten gerundet – erst ab 2 gemessenen Malen
+ */
+measuredMin: number | null, 
+/**
+ * über wie viele gemessene Male gemittelt wurde
+ */
+measuredCount: number, };

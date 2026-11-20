@@ -94,3 +94,24 @@ export function formatRelativeInline(iso: string, today: string): string {
   const r = formatRelative(iso, today);
   return ["Heute", "Morgen", "Gestern"].includes(r) ? r.toLowerCase() : r;
 }
+
+// ---------------------------------------------------------------------------
+// Wochentage einer Daily-Vorlage: Bitmaske, Bit 0 = Montag … Bit 6 = Sonntag
+// ---------------------------------------------------------------------------
+
+export const ALL_WEEKDAYS = 127;
+export const WEEKDAY_LETTERS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+
+/** Bit des Wochentags eines Datums (Montag = 1, Sonntag = 64) */
+export const weekdayBit = (iso: string) => 1 << ((fromIso(iso).getDay() + 6) % 7);
+
+/** Ist die Vorlage an diesem Tag dran? */
+export const onWeekday = (weekdays: number, iso: string) => (weekdays & weekdayBit(iso)) !== 0;
+
+/** „jeden Tag“, „Mo–Fr“, „Sa + So“ oder „Mo · Mi · Fr“ */
+export function weekdaysLabel(weekdays: number): string {
+  if ((weekdays & ALL_WEEKDAYS) === ALL_WEEKDAYS) return "jeden Tag";
+  if (weekdays === 31) return "Mo–Fr";
+  if (weekdays === 96) return "Sa + So";
+  return WEEKDAY_LETTERS.filter((_, i) => weekdays & (1 << i)).join(" · ");
+}

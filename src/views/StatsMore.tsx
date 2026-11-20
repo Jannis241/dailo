@@ -1,5 +1,5 @@
 /** Statistik: Rückblick, wiederkehrende Aufgaben, Zufluss, Kategorien im Verlauf, Alter offener Aufgaben. */
-import { CalendarCheck, Hourglass, Inbox, RotateCw } from "lucide-react";
+import { CalendarCheck, Hourglass, Inbox, Repeat, RotateCw } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { BarList, CHART, ColumnChart, Legend, Sparkline, type Column } from "../components/charts";
 import { formatDuration } from "../components/Effort";
@@ -10,8 +10,10 @@ import {
 import { addDays, formatRelativeInline, formatShort, monthName } from "../lib/dates";
 import { MOODS } from "../lib/mood";
 import { buckets, granularityFor, num, pct } from "../lib/stats";
-import { useStore } from "../lib/store";
+import { api } from "../lib/api";
+import { attempt, useLive, useStore } from "../lib/store";
 import type { InsightData, Stats } from "../lib/types";
+import type { Recurring } from "../lib/analyses";
 import { Delta, hoursFmt, useCatName } from "./StatsWork";
 
 /** Kleine Umschaltung (z. B. Woche/Monat), Auswahl wird gemerkt. */
@@ -138,6 +140,9 @@ export function RecurringCard({ data }: { data: InsightData }) {
   const today = useStore((s) => s.today);
   const cat = useCatName();
   const rows = useMemo(() => recurringTasks(data).slice(0, 8), [data]);
+  // Titel, für die es schon eine Daily Aufgabe gibt
+  const templates = useLive(() => api.listTemplates(), []);
+  const routine = new Set((templates ?? []).map((t) => t.title.trim().toLowerCase()));
   if (!rows.length) return null;
   return (
     <Card className="p-5" data-testid="recurring-card">
@@ -148,7 +153,7 @@ export function RecurringCard({ data }: { data: InsightData }) {
         {rows.map((r) => {
           const off = r.estimateMin && r.measuredMin ? r.measuredMin / r.estimateMin - 1 : null;
           return (
-            <div key={r.key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-1 py-2.5" data-recurring-title={r.title}>
+            <div key={r.key} className="group/rec grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-1 py-2.5" data-recurring-title={r.title}>
               <div className="min-w-0">
                 <div className="flex min-w-0 items-center gap-2 text-[13px] text-ink">
                   <span className="size-2 shrink-0 rounded-full" style={{ background: cat.color(r.categoryId) }} />
@@ -174,6 +179,18 @@ export function RecurringCard({ data }: { data: InsightData }) {
                     {r.due && " · wieder dran"}
                   </span>
                 )}
+                {templates && !routine.has(r.title.trim().toLowerCase()) && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => makeRoutine(r)}
+                      title="Legt eine Daily Aufgabe mit Titel, Kategorie und Dauer an – die Wochentage wählst du danach selbst"
+                      className="mt-0.5 inline-flex items-center gap-1 rounded-md px-1 text-[11.5px] text-ink-3 opacity-0 transition hover:bg-surface-2 hover:text-accent-text focus-visible:opacity-100 group-hover/rec:opacity-100"
+                    >
+                      <Repeat size={11} /> Als Daily anlegen
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           );
@@ -181,6 +198,19 @@ export function RecurringCard({ data }: { data: InsightData }) {
       </div>
     </Card>
   );
+}
+
+/** Wiederkehrende Aufgabe als Daily anlegen und die neue Vorlage öffnen (Wochentage wählt man dort). */
+async function makeRoutine(r: Recurring) {
+  let id: number | null = null;
+  const ok = await attempt(async () => {
+    const tpl = await api.createTemplate(r.title, r.categoryId);
+    id = tpl.id;
+    // gemessen schlägt geschätzt, auf 5 Minuten gerundet
+    const min = r.measuredMin ?? r.estimateMin;
+    if (min !== null) await api.setTemplateDuration(tpl.id, Math.max(5, Math.round(min / 5) * 5));
+  });
+  if (ok && id !== null) useStore.getState().openTemplate(id);
 }
 
 // ---------------------------------------------------------------------------
