@@ -1252,12 +1252,17 @@ scenario("Neue Aufgaben direkt unter dem Eingabefeld", {
 
   await nav("Allgemein").click();
   await row("Fahrrad reparieren").first().waitFor();
-  await addTask("Neue allgemeine Aufgabe", "Lampe");
-  await addTask("Neue allgemeine Aufgabe", "Regal");
-  await row("Regal").first().waitFor();
-  await wait(300);
+  // sehr schnell sechs hintereinander: keine geht verloren (das Feld wird beim Neuzeichnen nicht zurückgesetzt)
+  const general = main.getByPlaceholder("Neue allgemeine Aufgabe");
+  const many = ["Lampe", "Regal", "Stuhl", "Tisch", "Bild", "Uhr"];
+  for (const t of many) {
+    await general.fill(t);
+    await general.press("Enter");
+  }
+  await row("Uhr").first().waitFor();
+  await wait(500);
   o = (await order()).join("|");
-  check(o === "Lampe|Regal|Fahrrad reparieren", `Allgemein: genauso oben (${o})`);
+  check(o === [...many, "Fahrrad reparieren"].join("|"), `Allgemein: genauso oben, auch sehr schnell getippt keine verloren (${o})`);
 
   // Wochenliste: das Feld steht unter dem Tag – dort kommt die Aufgabe ans Ende der eigenen
   await nav("Wochenübersicht").click();

@@ -46,7 +46,14 @@ interface Props {
 
 /** Schnelleingabe: Titel tippen, Enter – fertig. Optional mit Kategorie. */
 export function AddTaskInput({ placeholder, onSubmit, autoFocusSignal = true, suggest = false, compact = false, top = false }: Props) {
+  // Das Feld selbst hält den Text (nicht kontrolliert): Zeichnet sich die Liste nach
+  // dem Speichern neu, während du schon weitertippst, kann React so nichts
+  // Getipptes mit einem älteren Stand überschreiben. `value` spiegelt es nur.
   const [value, setValue] = useState("");
+  const setText = (text: string) => {
+    if (input.current) input.current.value = text;
+    setValue(text);
+  };
   const categoryId = useStore((s) => s.newTaskCategory);
   const setCategoryId = useStore((s) => s.setNewTaskCategory);
   const [pickOpen, setPickOpen] = useState(false);
@@ -83,15 +90,15 @@ export function AddTaskInput({ placeholder, onSubmit, autoFocusSignal = true, su
   const pickingCategory = useRef(false);
   const queue = useRef<Promise<void>>(Promise.resolve());
   const create = async (title: string, cat: number | null, effort?: TaskEffort) => {
-    const typed = value;
-    setValue("");
+    const typed = input.current?.value ?? value;
+    setText("");
     setListOpen(false);
     setActive(-1);
     const run = queue.current.then(async () => {
       const place: NewTaskPlace = !top ? "end" : lastAdded.current !== null ? { after: lastAdded.current } : "top";
       const res = await onSubmit(title, cat, effort, place);
       // hat das Speichern nicht geklappt, ist der getippte Text wieder da
-      if (res === false || res === null) setValue((v) => v || typed);
+      if ((res === false || res === null) && !input.current?.value) setText(typed);
       else if (top && res && typeof res === "object") lastAdded.current = res.id;
     });
     queue.current = run;
@@ -100,7 +107,7 @@ export function AddTaskInput({ placeholder, onSubmit, autoFocusSignal = true, su
     loadPresets();
   };
   const submit = () => {
-    const v = value.trim();
+    const v = (input.current?.value ?? value).trim();
     if (v) create(v, categoryId);
   };
   const applyPreset = (p: TaskPreset) =>
@@ -119,7 +126,7 @@ export function AddTaskInput({ placeholder, onSubmit, autoFocusSignal = true, su
         <Plus size={compact ? 16 : 18} className="mx-px shrink-0 text-ink-3 transition-colors group-focus-within/add:text-accent" />
         <input
           ref={input}
-          value={value}
+          defaultValue=""
           onChange={(e) => {
             setValue(e.target.value);
             setListOpen(true);
@@ -155,7 +162,7 @@ export function AddTaskInput({ placeholder, onSubmit, autoFocusSignal = true, su
                 setActive(-1);
                 return;
               }
-              setValue("");
+              setText("");
               input.current?.blur();
             }
           }}
