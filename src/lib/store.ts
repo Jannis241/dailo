@@ -43,7 +43,7 @@ interface AppStore {
   /** Kategorie für neue Aufgaben – gilt überall, bis sie geändert oder die App geschlossen wird */
   newTaskCategory: number | null;
   setNewTaskCategory: (id: number | null) => void;
-  /** Daily Vorlage, die in „Daily Aufgaben“ geöffnet werden soll */
+  /** Routine, die in „Routinen“ geöffnet werden soll */
   focusTemplate: number | null;
   openTemplate: (id: number) => void;
   clearFocusTemplate: () => void;
@@ -326,6 +326,15 @@ export async function attempt(action: () => Promise<unknown>): Promise<boolean> 
     refresh();
     return false;
   }
+}
+
+/** Wie `attempt`, gibt aber das Ergebnis zurück – `null`, wenn es nicht geklappt hat. */
+export async function attemptWith<T>(action: () => Promise<T>): Promise<T | null> {
+  let result: T | null = null;
+  const ok = await attempt(async () => {
+    result = await action();
+  });
+  return ok ? result : null;
 }
 
 /**

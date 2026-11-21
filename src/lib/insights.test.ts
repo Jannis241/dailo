@@ -158,7 +158,7 @@ describe("Erkenntnisse", () => {
     for (const i of insights.filter((x) => x.topic === "stimmung")) expect(i.text).not.toMatch(/NaN|undefined/);
   });
 
-  it("übersprungene Dailys senken die Quote der Routine", () => {
+  it("übersprungene Routinen senken die Quote der Routine", () => {
     const sport = byId("routinen.schwaechste") ?? byId("routinen.zuverlaessigste");
     expect(sport).toBeTruthy();
     expect(byId("routinen.zuverlaessigste")?.text).toContain("Supplemente");

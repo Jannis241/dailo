@@ -46,6 +46,12 @@ async function send<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
   return data as T;
 }
 
+/**
+ * Wo eine neu eingetippte Aufgabe landet: `"end"` hinter den eigenen Aufgaben
+ * (über den Routinen), `"top"` ganz oben, `{ after }` direkt hinter der zuvor getippten.
+ */
+export type NewTaskPlace = "end" | "top" | { after: number };
+
 export const api = {
   appInit: () => call<InitInfo>("app_init"),
   ensureToday: () => call<string>("ensure_today"),
@@ -62,7 +68,12 @@ export const api = {
     date: string | null,
     categoryId: number | null,
     effort: { difficulty: number | null; durationMin: number | null } = { difficulty: null, durationMin: null },
-  ) => call<Task>("create_task", { title, date, categoryId, difficulty: effort.difficulty, durationMin: effort.durationMin }),
+    place: NewTaskPlace = "end",
+  ) =>
+    call<Task>("create_task", {
+      title, date, categoryId, difficulty: effort.difficulty, durationMin: effort.durationMin,
+      top: place === "top", after: typeof place === "object" ? place.after : null,
+    }),
   /** Werte früherer Aufgaben je Titel (neueste zuerst) – für Vorschläge beim Anlegen */
   taskPresets: () => call<TaskPreset[]>("task_presets"),
   /** persönlicher Schätzfaktor (gemessen ÷ geschätzt, ab 8 Messungen) */

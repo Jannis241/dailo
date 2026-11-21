@@ -597,7 +597,7 @@ function PrivacySection() {
         <div className="flex gap-2.5 px-4 py-3 text-[12px] leading-relaxed text-ink-3">
           <ShieldCheck size={15} className="mt-0.5 shrink-0 text-ink-2" />
           <div>
-            Dailo speichert nur, was du selbst einträgst, plus wann du Aufgaben erledigst und welche Daily Aufgaben verpasst wurden (für Serien und Quoten). Es gibt keine Verbindung ins Internet, kein Tracking und keine Analyse außerhalb dieses Macs. Gelöschte Inhalte werden in der Datenbankdatei überschrieben, nicht nur ausgeblendet.
+            Dailo speichert nur, was du selbst einträgst, plus wann du Aufgaben erledigst und welche Routinen verpasst wurden (für Serien und Quoten). Es gibt keine Verbindung ins Internet, kein Tracking und keine Analyse außerhalb dieses Macs. Gelöschte Inhalte werden in der Datenbankdatei überschrieben, nicht nur ausgeblendet.
           </div>
         </div>
       </Card>

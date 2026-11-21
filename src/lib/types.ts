@@ -35,7 +35,7 @@ export type { TemplateSubtask } from "./generated/TemplateSubtask";
 
 import type { Task } from "./generated/Task";
 
-/** „manual“ (selbst angelegt) oder „daily“ (aus einer Daily-Vorlage) */
+/** „manual“ (selbst angelegt) oder „daily“ (aus einer Routine) */
 export type TaskKind = Task["kind"];
 /** Grund fürs Überspringen (freiwillig) */
 export type SkipReason = NonNullable<Task["skipReason"]>;

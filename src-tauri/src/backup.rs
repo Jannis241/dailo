@@ -256,7 +256,7 @@ mod tests {
         db::migrate(&mut conn).unwrap();
         repo::ensure_day(&mut conn, "2026-11-18").unwrap();
         let day = repo::list_day(&conn, "2026-11-18").unwrap();
-        assert_eq!(day.len(), 2, "keine doppelte Daily Aufgabe nach Neustart");
+        assert_eq!(day.len(), 2, "keine doppelte Routine nach Neustart");
         let m = day.iter().find(|t| t.title == "Mathe").unwrap();
         assert_eq!(m.notes, "Notiz");
         assert_eq!(m.subtasks[0].title, "Kapitel 4");

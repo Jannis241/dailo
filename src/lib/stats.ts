@@ -20,7 +20,7 @@ export function rangeStart(range: Range, today: string, firstUse: string, days: 
   return start < earliest ? earliest : start;
 }
 
-/** Geplant = Aufgaben am Tag + verpasste Dailys + von dort weg verschobene Aufgaben. */
+/** Geplant = Aufgaben am Tag + verpasste Routinen + von dort weg verschobene Aufgaben. */
 const planned = (d: DayStat) => d.total + d.missed + d.postponed;
 
 function byDate(days: DayStat[]) {
@@ -68,7 +68,7 @@ export function streak(days: DayStat[], today: string, ok: (d: DayStat) => boole
 
 /**
  * Serie nur über die Tage, an denen `relevant` gilt (z. B. Tage mit geplanten
- * Dailys) – andere Tage unterbrechen sie nicht. Ein heute noch offener Tag auch nicht.
+ * Routinen) – andere Tage unterbrechen sie nicht. Ein heute noch offener Tag auch nicht.
  */
 export function streakOver(days: DayStat[], today: string, relevant: (d: DayStat) => boolean, ok: (d: DayStat) => boolean): Streak {
   const list = days.filter((d) => d.date <= today && relevant(d));
@@ -87,7 +87,7 @@ export function streakOver(days: DayStat[], today: string, relevant: (d: DayStat
   return { current, best: Math.max(best, current) };
 }
 
-/** An diesem Tag waren Daily Aufgaben geplant */
+/** An diesem Tag waren Routinen geplant */
 export const hasDailies = (d: DayStat) => d.dailyTotal + d.missed > 0;
 
 export const isActive = (d: DayStat) => d.done > 0;
@@ -161,7 +161,7 @@ export interface Bucket {
   /** übersprungen + verschoben (nicht geschafft, aber entschieden) */
   skipped: number;
   postponed: number;
-  /** offen geblieben (inkl. verpasster Dailys); heute: noch offen */
+  /** offen geblieben (inkl. verpasster Routinen); heute: noch offen */
   open: number;
 }
 

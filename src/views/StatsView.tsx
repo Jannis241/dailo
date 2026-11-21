@@ -107,7 +107,7 @@ function StatsBody({ all, stats, from, data }: { all: Stats; stats: Stats; from:
   const sum = useMemo(() => summarize(stats, from), [stats, from]);
   const active = streak(all.days, today, isActive);
   const perfect = streak(all.days, today, isPerfect);
-  // nur Tage mit geplanten Dailys zählen – freie Wochentage und Pausen unterbrechen die Serie nicht
+  // nur Tage mit geplanten Routinen zählen – freie Wochentage und Pausen unterbrechen die Serie nicht
   const daily = streakOver(all.days, today, plannedDailies, isDailyPerfect);
   const hasDailies = all.days.some(plannedDailies);
 
@@ -149,9 +149,9 @@ function StatsBody({ all, stats, from, data }: { all: Stats; stats: Stats; from:
           <Tile icon={<Target size={14} />} label="Perfekte Serie" value={perfect.current} sub={`Rekord: ${perfect.best}`} hint="Tage in Folge, an denen alles Geplante erledigt wurde" />
           <Tile
             icon={<Repeat size={14} />}
-            label="Daily-Serie"
+            label="Routinen-Serie"
             value={hasDailies ? daily.current : "–"}
-            sub={hasDailies ? `Rekord: ${daily.best}` : "noch keine Daily Aufgaben"}
+            sub={hasDailies ? `Rekord: ${daily.best}` : "noch keine Routinen"}
           />
         </div>
       </div>
@@ -238,14 +238,14 @@ function StatsBody({ all, stats, from, data }: { all: Stats; stats: Stats; from:
       <div className="grid grid-cols-3 gap-3">
         <Tile label="Allgemeine Aufgaben offen" value={all.generalOpen} sub={`${stats.generalDone} im Zeitraum erledigt`} />
         <Tile label="Offen von früheren Tagen" value={all.overdueOpen} sub="noch nicht erledigt" />
-        <Tile label="Aktive Daily Aufgaben" value={all.activeTemplates} sub="pro Tag" />
+        <Tile label="Aktive Routinen" value={all.activeTemplates} sub="pro Tag" />
       </div>
 
       <OpenAgeCard data={data} />
 
       <p className="flex items-start gap-2 pt-2 text-[12px] leading-relaxed text-ink-3">
         <ShieldCheck size={14} className="mt-0.5 shrink-0" />
-        Alle Statistiken werden ausschließlich lokal aus deinen Aufgaben berechnet. Gelöschte Aufgaben verschwinden auch hier, gelöschte Daily Aufgaben behalten ihren Verlauf. Wie lange der Verlauf aufbewahrt wird, legst du in den Einstellungen fest.
+        Alle Statistiken werden ausschließlich lokal aus deinen Aufgaben berechnet. Gelöschte Aufgaben verschwinden auch hier, gelöschte Routinen behalten ihren Verlauf. Wie lange der Verlauf aufbewahrt wird, legst du in den Einstellungen fest.
       </p>
     </div>
   );
@@ -344,13 +344,13 @@ function Hours({ stats }: { stats: Stats }) {
   );
 }
 
-/** Ausblick: geplante Aufgaben und erwartete Dailys der nächsten 14 Tage. */
+/** Ausblick: geplante Aufgaben und erwartete Routinen der nächsten 14 Tage. */
 function Upcoming({ all }: { all: Stats }) {
   const map = new Map(all.days.map((d) => [d.date, d]));
   const days = dateRange(addDays(all.today, 1), 14);
   const series = [
     { label: "Geplante Aufgaben", color: CHART.done },
-    { label: "Daily Aufgaben (erwartet)", color: CHART.open },
+    { label: "Routinen (erwartet)", color: CHART.open },
   ];
   const cols: Column[] = days.map((d) => {
     const s = map.get(d);
@@ -386,7 +386,7 @@ function Dailies({ stats, times }: { stats: Stats; times: DailyTime[] }) {
   );
   return (
     <Card className="p-5">
-      <SectionTitle sub="Quote im Zeitraum · Serien insgesamt">Daily Aufgaben</SectionTitle>
+      <SectionTitle sub="Quote im Zeitraum · Serien insgesamt">Routinen</SectionTitle>
       <div className="mt-3 divide-y divide-line">
         {rows.map((t) => {
           const total = t.done + t.missed + t.skipped;
@@ -459,7 +459,7 @@ function Skipped({ stats, rate }: { stats: Stats; rate: number | null }) {
             {postponed > 0 && (
               <MiniStat value={pct(stats.postponedLaterDone / postponed)} label="Verschobenes später erledigt" />
             )}
-            {dailySkipped > 0 && <MiniStat value={dailySkipped.toLocaleString("de-DE")} label="Daily Aufgaben ausgelassen" />}
+            {dailySkipped > 0 && <MiniStat value={dailySkipped.toLocaleString("de-DE")} label="Routinen ausgelassen" />}
           </div>
           <div className="mt-5 grid gap-6 lg:grid-cols-3">
             <div>

@@ -16,7 +16,7 @@
 //!   **weg verschoben**, wird das in `postponements` festgehalten: an diesem Tag
 //!   zählt sie als nicht geschafft, auch wenn sie später erledigt wird.
 //!
-//! Daily-Vorlagen (`daily_templates`) sind Vorlagen. Für jeden Tag wird aus jeder
+//! Routinen (`daily_templates`) sind Vorlagen. Für jeden Tag wird aus jeder
 //! aktiven Vorlage genau eine eigenständige Aufgabe (`kind = 'daily'`) erzeugt.
 
 use crate::error::{AppError, AppResult};
@@ -210,7 +210,7 @@ pub fn list_general(conn: &Connection) -> AppResult<Vec<Task>> {
 }
 
 /// Unerledigte (und nicht übersprungene) manuelle Aufgaben vergangener Tage –
-/// dazu eine Daily von gestern, die noch in Arbeit ist (über Mitternacht).
+/// dazu eine Routine von gestern, die noch in Arbeit ist (über Mitternacht).
 pub fn list_overdue(conn: &Connection, today: &str) -> AppResult<Vec<Task>> {
     check_date(today)?;
     query_tasks(
@@ -272,9 +272,52 @@ fn next_position(conn: &Connection, date: Option<&str>) -> AppResult<i64> {
     )?)
 }
 
-/// Position für eine manuelle Aufgabe, die neu auf einem Tag landet (erstellt,
-/// verschoben oder eingeplant): direkt hinter der letzten manuellen Aufgabe –
-/// also über den Daily Aufgaben, die standardmäßig unten stehen.
+/// Wo eine neu eingetippte Aufgabe in ihrer Liste landet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// hinter der letzten eigenen Aufgabe (über den Routinen) – wie beim Verschieben
+    End,
+    /// ganz oben, direkt unter dem Eingabefeld
+    Top,
+    /// direkt hinter dieser Aufgabe – mehrere hintereinander getippte Aufgaben
+    /// bleiben so in ihrer Reihenfolge. Steht sie nicht (mehr) in derselben
+    /// Liste, gilt `Top`.
+    After(i64),
+}
+
+/// Position für eine neue Aufgabe nach `place`.
+fn place_position(conn: &Connection, date: Option<&str>, place: Place) -> AppResult<i64> {
+    use rusqlite::OptionalExtension;
+    let after = match place {
+        Place::End => return insert_position(conn, date),
+        Place::Top => None,
+        Place::After(id) => conn
+            .query_row(
+                "SELECT position FROM tasks WHERE id = ?1 AND date IS ?2 AND deleted_at IS NULL",
+                params![id, date],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?,
+    };
+    match after {
+        Some(p) => {
+            conn.execute(
+                "UPDATE tasks SET position = position + 1 WHERE date IS ?1 AND position > ?2",
+                params![date, p],
+            )?;
+            Ok(p + 1)
+        }
+        None => Ok(conn.query_row(
+            "SELECT COALESCE(MIN(position), 1) - 1 FROM tasks WHERE date IS ?1 AND deleted_at IS NULL",
+            [date],
+            |r| r.get(0),
+        )?),
+    }
+}
+
+/// Position für eine manuelle Aufgabe, die neu auf einem Tag landet (verschoben,
+/// eingeplant oder in der Wochenliste erstellt): direkt hinter der letzten
+/// manuellen Aufgabe – also über den Routinen, die standardmäßig unten stehen.
 fn insert_position(conn: &Connection, date: Option<&str>) -> AppResult<i64> {
     let Some(d) = date else {
         return next_position(conn, None);
@@ -286,14 +329,14 @@ fn insert_position(conn: &Connection, date: Option<&str>) -> AppResult<i64> {
     )?;
     match last_manual {
         Some(p) => {
-            // nachfolgende Aufgaben (z. B. die Dailys) eine Stelle nach unten rücken
+            // nachfolgende Aufgaben (z. B. die Routinen) eine Stelle nach unten rücken
             conn.execute(
                 "UPDATE tasks SET position = position + 1 WHERE date = ?1 AND position > ?2",
                 params![d, p],
             )?;
             Ok(p + 1)
         }
-        // noch keine manuelle Aufgabe: ganz nach oben (vor die Dailys)
+        // noch keine manuelle Aufgabe: ganz nach oben (vor die Routinen)
         None => Ok(conn.query_row(
             "SELECT COALESCE(MIN(position), 1) - 1 FROM tasks WHERE date = ?1 AND deleted_at IS NULL",
             [d],
@@ -310,11 +353,11 @@ pub fn create_task(
     date: Option<&str>,
     category_id: Option<i64>,
 ) -> AppResult<Task> {
-    create_task_with(conn, title, date, category_id, None, None)
+    create_task_with(conn, title, date, category_id, None, None, Place::End)
 }
 
 /// Wie `create_task`, aber gleich mit Schwierigkeit und geschätzter Dauer
-/// (z. B. übernommen von einer früheren gleichnamigen Aufgabe).
+/// (z. B. übernommen von einer früheren gleichnamigen Aufgabe) und Platz in der Liste.
 pub fn create_task_with(
     conn: &Connection,
     title: &str,
@@ -322,6 +365,7 @@ pub fn create_task_with(
     category_id: Option<i64>,
     difficulty: Option<i64>,
     duration_min: Option<i64>,
+    place: Place,
 ) -> AppResult<Task> {
     let title = clean_title(title)?;
     if let Some(d) = date {
@@ -329,7 +373,7 @@ pub fn create_task_with(
     }
     check_category(conn, category_id)?;
     check_effort(difficulty, duration_min)?;
-    let pos = insert_position(conn, date)?;
+    let pos = place_position(conn, date, place)?;
     let now = now();
     conn.execute(
         "INSERT INTO tasks (title, category_id, date, position, kind, difficulty, duration_min, created_at, updated_at)
@@ -530,7 +574,7 @@ pub fn complete_today(conn: &mut Connection, id: i64, today: &str) -> AppResult<
     check_date(today)?;
     let tx = conn.transaction()?;
     let task = get_task(&tx, id)?;
-    // Daily Aufgaben zählen immer an ihrem eigenen Tag
+    // Routinen zählen immer an ihrem eigenen Tag
     if task.kind != "daily" && task.date.is_some() && task.date.as_deref() != Some(today) {
         move_task(&tx, id, Some(today), today)?;
     }
@@ -549,8 +593,8 @@ fn check_reason(reason: Option<&str>) -> AppResult<()> {
 }
 
 /// **Überspringt** Aufgaben: bewusst nicht gemacht, aber nicht gelöscht.
-/// Erlaubt für Tagesaufgaben von heute und früheren Tagen (auch Daily
-/// Aufgaben von heute). Allgemeine Aufgaben und zukünftige Tage sind
+/// Erlaubt für Tagesaufgaben von heute und früheren Tagen (auch Routinen
+/// von heute). Allgemeine Aufgaben und zukünftige Tage sind
 /// ausgeschlossen. Alles oder nichts: bei einem Fehler bleibt alles unverändert.
 pub fn skip_tasks(conn: &mut Connection, ids: &[i64], reason: Option<&str>, today: &str) -> AppResult<()> {
     check_date(today)?;
@@ -689,7 +733,7 @@ pub fn move_task(conn: &Connection, id: i64, date: Option<&str>, today: &str) ->
     let task = get_task(conn, id)?;
     if task.kind == "daily" {
         return Err(AppError::msg(
-            "Daily Aufgaben bleiben an ihrem Tag und können nicht verschoben werden.",
+            "Routinen bleiben an ihrem Tag und können nicht verschoben werden.",
         ));
     }
     if task.date.as_deref() == date {
@@ -762,7 +806,7 @@ pub fn start_work(conn: &mut Connection, id: i64, today: &str) -> AppResult<Task
         Some(d) if d > today => {
             return Err(AppError::msg("Hole die Aufgabe zuerst auf heute, um daran zu arbeiten."))
         }
-        // eine Daily (z. B. über Mitternacht in Arbeit) bleibt an ihrem Tag
+        // eine Routine (z. B. über Mitternacht in Arbeit) bleibt an ihrem Tag
         Some(d) if d < today && task.kind != "daily" => {
             move_task(&tx, id, Some(today), today)?;
         }
@@ -787,7 +831,7 @@ pub fn start_work(conn: &mut Connection, id: i64, today: &str) -> AppResult<Task
             params![id, now],
         )?;
     }
-    // eine andere Daily von gestern ist jetzt nicht mehr in Arbeit → verpasst
+    // eine andere Routine von gestern ist jetzt nicht mehr in Arbeit → verpasst
     retire_past_dailies(&tx, today)?;
     tx.commit()?;
     get_task(conn, id)
@@ -869,7 +913,7 @@ fn return_task(conn: &Connection, task: &Task, date: Option<&str>, position: Opt
     use rusqlite::OptionalExtension;
     if task.kind == "daily" {
         return Err(AppError::msg(
-            "Daily Aufgaben bleiben an ihrem Tag und können nicht verschoben werden.",
+            "Routinen bleiben an ihrem Tag und können nicht verschoben werden.",
         ));
     }
     if let Some(d) = date {
@@ -1074,7 +1118,7 @@ pub fn set_day_mood(conn: &Connection, date: &str, mood: Option<i64>, today: &st
 /// Aufgaben – z. B. eine allgemeine Aufgabe einplanen oder „Auch morgen“.
 /// Die Kopie ist eine neue, unabhängige, offene Aufgabe mit eigenen
 /// Unteraufgaben (alle unerledigt), ohne gemessene Zeit. Das Original bleibt
-/// unverändert. Daily Aufgaben werden als normale Aufgabe kopiert.
+/// unverändert. Routinen werden als normale Aufgabe kopiert.
 pub fn copy_task(conn: &mut Connection, id: i64, date: Option<&str>) -> AppResult<Task> {
     if let Some(d) = date {
         check_date(d)?;
@@ -1172,10 +1216,10 @@ pub fn reorder_subtasks(conn: &mut Connection, task_id: i64, ids: &[i64]) -> App
 }
 
 // ---------------------------------------------------------------------------
-// Daily-Vorlagen
+// Routinen
 // ---------------------------------------------------------------------------
 
-/// Alle (nicht gelöschten) Daily-Vorlagen.
+/// Alle (nicht gelöschten) Routinen.
 pub fn list_templates(conn: &Connection) -> AppResult<Vec<Template>> {
     load_templates(conn, false)
 }
@@ -1232,7 +1276,7 @@ fn get_template(conn: &Connection, id: i64) -> AppResult<Template> {
     list_templates(conn)?
         .into_iter()
         .find(|t| t.id == id)
-        .ok_or_else(|| AppError::msg("Die Daily Aufgabe wurde nicht gefunden."))
+        .ok_or_else(|| AppError::msg("Die Routine wurde nicht gefunden."))
 }
 
 /// Legt eine neue Vorlage an und erzeugt sofort die Aufgabe für heute.
@@ -1266,7 +1310,7 @@ pub fn create_template(
 
 fn touch_template(conn: &Connection, sql: &str, p: &[&dyn ToSql]) -> AppResult<()> {
     if conn.execute(sql, p)? == 0 {
-        return Err(AppError::msg("Die Daily Aufgabe wurde nicht gefunden."));
+        return Err(AppError::msg("Die Routine wurde nicht gefunden."));
     }
     Ok(())
 }
@@ -1317,7 +1361,7 @@ pub fn set_template_active(conn: &mut Connection, id: i64, active: bool, today: 
     Ok(())
 }
 
-/// An welchen Wochentagen die Daily Aufgabe erstellt wird (Bit 0 = Montag … Bit 6 = Sonntag).
+/// An welchen Wochentagen die Routine erstellt wird (Bit 0 = Montag … Bit 6 = Sonntag).
 /// Gilt wie jede Änderung an einer Vorlage ab morgen – die heutige Aufgabe bleibt, wie sie ist.
 pub fn set_template_weekdays(conn: &Connection, id: i64, weekdays: i64) -> AppResult<()> {
     if !(1..=127).contains(&weekdays) {
@@ -1371,7 +1415,7 @@ fn purge_unused_templates(conn: &Connection) -> AppResult<()> {
     Ok(())
 }
 
-/// Einmalig (Migration): Daily Aufgaben und verpasste Einträge, deren Vorlage
+/// Einmalig (Migration): Routinen und verpasste Einträge, deren Vorlage
 /// früher endgültig gelöscht wurde, werden über den Namen wieder einer Vorlage
 /// zugeordnet – einer bestehenden gleichnamigen oder einer neuen, als gelöscht
 /// markierten. So erscheint ihr Verlauf wieder in der Statistik.
@@ -1489,7 +1533,7 @@ fn weekday_bit(date: &str) -> AppResult<i64> {
 
 /// Erzeugt für `date` je aktiver Vorlage, die an diesem Wochentag dran ist, genau
 /// eine Instanz – außer es wurde für diese Vorlage an diesem Tag bereits eine
-/// erzeugt (auch wenn sie inzwischen gelöscht wurde). Neue Daily Aufgaben werden
+/// erzeugt (auch wenn sie inzwischen gelöscht wurde). Neue Routinen werden
 /// oben in die Tagesliste eingefügt.
 fn generate_for_date(conn: &Connection, date: &str, only: Option<i64>) -> AppResult<usize> {
     let mut stmt = conn.prepare_cached(
@@ -1508,7 +1552,7 @@ fn generate_for_date(conn: &Connection, date: &str, only: Option<i64>) -> AppRes
     if templates.is_empty() {
         return Ok(0);
     }
-    // Daily Aufgaben stehen standardmäßig unten in der Tagesliste.
+    // Routinen stehen standardmäßig unten in der Tagesliste.
     let first_pos = next_position(conn, Some(date))?;
     let now = now();
     let mut created = 0;
@@ -1537,14 +1581,14 @@ fn generate_for_date(conn: &Connection, date: &str, only: Option<i64>) -> AppRes
     Ok(created)
 }
 
-/// Räumt unerledigte Daily Aufgaben vergangener Tage ab (idempotent):
+/// Räumt unerledigte Routinen vergangener Tage ab (idempotent):
 /// * Für die Statistik wird festgehalten, dass sie verpasst wurden.
 /// * Ohne gemessene Zeit werden sie gelöscht, mit gemessener Zeit nur
 ///   ausgeblendet (`missed_at`) – die Arbeitszeit bleibt so in der Statistik.
-/// * Eine Daily **in Arbeit** bleibt bestehen (z. B. Zeit läuft über
+/// * Eine Routine **in Arbeit** bleibt bestehen (z. B. Zeit läuft über
 ///   Mitternacht), bis sie abgehakt oder nicht mehr in Arbeit ist.
 ///
-/// Bewusst übersprungene Dailys sind nicht „verpasst“ – sie bleiben als solche erhalten.
+/// Bewusst übersprungene Routinen sind nicht „verpasst“ – sie bleiben als solche erhalten.
 pub fn retire_past_dailies(conn: &Connection, today: &str) -> AppResult<()> {
     const PAST_OPEN: &str = "kind = 'daily' AND done = 0 AND skipped_at IS NULL AND date < ?1
         AND missed_at IS NULL AND in_progress_at IS NULL";
@@ -1567,7 +1611,7 @@ pub fn retire_past_dailies(conn: &Connection, today: &str) -> AppResult<()> {
 }
 
 /// Bereitet den heutigen Tag vor (idempotent, beliebig oft aufrufbar):
-/// 1. Unerledigte Daily Aufgaben vergangener Tage werden entfernt – verpasste
+/// 1. Unerledigte Routinen vergangener Tage werden entfernt – verpasste
 ///    Routinen werden nicht nachgeholt.
 /// 2. Für heute wird je aktiver Vorlage genau eine Aufgabe erzeugt.
 ///
@@ -1801,7 +1845,7 @@ pub fn done_minutes(conn: &Connection, from: &str, to: &str) -> AppResult<Vec<Da
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Serien einer Daily Aufgabe über ihre geplanten Tage (Wochentage, Pausen zählen nicht):
+/// Serien einer Routine über ihre geplanten Tage (Wochentage, Pausen zählen nicht):
 /// aktuelle Serie und Rekord. Ein heute noch offener Tag unterbricht die Serie nicht.
 fn planned_streaks(
     planned: &std::collections::BTreeSet<NaiveDate>,
@@ -2026,7 +2070,7 @@ pub fn stats(conn: &Connection, today: &str, from: Option<&str>) -> AppResult<St
         |r| r.get(0),
     )?;
 
-    // Daily Aufgaben: Quote im Zeitraum + Serien (gesamt)
+    // Routinen: Quote im Zeitraum + Serien (gesamt)
     let today_d = NaiveDate::parse_from_str(today, "%Y-%m-%d").unwrap();
     let mut templates = Vec::new();
     let mut active_templates = 0;
@@ -2533,7 +2577,7 @@ mod tests {
         create_template(&mut c, "Sport", None, WED).unwrap();
         ensure_day(&mut c, THU).unwrap();
         assert_eq!(titles(&list_day(&c, THU).unwrap()), ["Geplant", "Lesen", "Sport"]);
-        // später hinzugefügt, verschoben oder eingeplant: landet über den Dailys
+        // später hinzugefügt, verschoben oder eingeplant: landet über den Routinen
         create_task(&c, "Neu", Some(THU), None).unwrap();
         let m = create_task(&c, "Verschoben", Some(WED), None).unwrap();
         move_task(&c, m.id, Some(THU), WED).unwrap();
@@ -2560,9 +2604,41 @@ mod tests {
         create_template(&mut c, "Daily", None, WED).unwrap();
         let a = create_task(&c, "A", Some(WED), None).unwrap();
         let d = list_day(&c, WED).unwrap().into_iter().find(|t| t.kind == "daily").unwrap();
-        reorder_tasks(&mut c, &[d.id, a.id]).unwrap(); // Daily bewusst nach oben gezogen
+        reorder_tasks(&mut c, &[d.id, a.id]).unwrap(); // Routine bewusst nach oben gezogen
         create_task(&c, "B", Some(WED), None).unwrap();
         assert_eq!(titles(&list_day(&c, WED).unwrap()), ["Daily", "A", "B"]);
+    }
+
+    #[test]
+    fn typed_tasks_land_under_the_input_in_typed_order() {
+        let mut c = conn();
+        create_template(&mut c, "Lesen", None, WED).unwrap();
+        create_task(&c, "Alt", Some(WED), None).unwrap();
+        let typed = |c: &Connection, title: &str, place: Place| {
+            create_task_with(c, title, Some(WED), None, None, None, place).unwrap()
+        };
+        // eine Serie: die erste ganz oben, jede weitere hinter die vorige
+        let a = typed(&c, "A", Place::Top);
+        let b = typed(&c, "B", Place::After(a.id));
+        typed(&c, "C", Place::After(b.id));
+        assert_eq!(titles(&list_day(&c, WED).unwrap()), ["A", "B", "C", "Alt", "Lesen"]);
+        // neue Serie: wieder ganz oben
+        typed(&c, "D", Place::Top);
+        assert_eq!(titles(&list_day(&c, WED).unwrap()), ["D", "A", "B", "C", "Alt", "Lesen"]);
+        // die vorige Aufgabe steht nicht mehr in dieser Liste → ganz oben statt irgendwo
+        let other = create_task(&c, "Anderer Tag", Some(THU), None).unwrap();
+        typed(&c, "E", Place::After(other.id));
+        delete_task(&c, b.id).unwrap();
+        typed(&c, "F", Place::After(b.id));
+        assert_eq!(titles(&list_day(&c, WED).unwrap())[..2], ["F", "E"]);
+        // Allgemein genauso
+        create_task(&c, "Fahrrad", None, None).unwrap();
+        let g = create_task_with(&c, "G", None, None, None, None, Place::Top).unwrap();
+        create_task_with(&c, "H", None, None, None, None, Place::After(g.id)).unwrap();
+        assert_eq!(titles(&list_general(&c).unwrap()), ["G", "H", "Fahrrad"]);
+        // ohne Angabe wie bisher: hinter die eigenen Aufgaben (Wochenliste, Verschieben)
+        typed(&c, "Ende", Place::End);
+        assert_eq!(titles(&list_day(&c, WED).unwrap()), ["F", "E", "D", "A", "C", "Alt", "Ende", "Lesen"]);
     }
 
     #[test]
@@ -2664,7 +2740,7 @@ mod tests {
         let t1 = create_task(&c, "A", Some(WED), Some(school)).unwrap();
         let t2 = create_task(&c, "B", None, Some(school)).unwrap();
         let tpl = create_template(&mut c, "C", Some(school), WED).unwrap();
-        assert_eq!(category_usage(&c, school).unwrap(), 4); // 2 Aufgaben + 1 Daily-Instanz + 1 Vorlage
+        assert_eq!(category_usage(&c, school).unwrap(), 4); // 2 Aufgaben + 1 Routine + 1 Vorlage
 
         delete_category(&mut c, school, Some(private)).unwrap();
         assert_eq!(get_task(&c, t1.id).unwrap().category_id, Some(private));
@@ -2792,7 +2868,7 @@ mod tests {
         let sport_tue = tue.iter().find(|t| t.title == "Sport").unwrap().id;
         skip_tasks(&mut c, &[sport_tue], Some("time"), TUE).unwrap();
         ensure_day(&mut c, WED).unwrap();
-        // übersprungene Daily bleibt (für die Statistik), die vergessene wird entfernt
+        // übersprungene Routine bleibt (für die Statistik), die vergessene wird entfernt
         assert_eq!(titles(&list_day(&c, TUE).unwrap()), ["Sport"]);
         let st = stats(&c, WED, None).unwrap();
         let d = st.days.iter().find(|d| d.date == TUE).unwrap();
@@ -2802,7 +2878,7 @@ mod tests {
         // kein erneutes Erzeugen, nichts doppelt
         ensure_day(&mut c, WED).unwrap();
         assert_eq!(list_day(&c, TUE).unwrap().len(), 1);
-        // Dailys werden weiterhin nicht verschoben – auch nicht übersprungene
+        // Routinen werden weiterhin nicht verschoben – auch nicht übersprungene
         assert!(move_task(&c, sport_tue, Some(WED), WED).is_err());
     }
 
@@ -3293,7 +3369,7 @@ mod tests {
         let s = create_template(&mut c, "Sport", None, MON).unwrap();
         set_task_done(&c, list_day(&c, MON).unwrap()[1].id, true).unwrap();
         ensure_day(&mut c, TUE).unwrap();
-        // am Dienstag eine Daily absichtlich gelöscht → zählt nicht als verpasst
+        // am Dienstag eine Routine absichtlich gelöscht → zählt nicht als verpasst
         let tue = list_day(&c, TUE).unwrap();
         delete_task(&c, tue.iter().find(|t| t.title == "Sport").unwrap().id).unwrap();
         ensure_day(&mut c, WED).unwrap();
@@ -3478,11 +3554,11 @@ mod tests {
     fn create_task_with_effort_is_validated() {
         let c = conn();
         let sport = list_categories(&c).unwrap()[2].id;
-        let t = create_task_with(&c, "Gym", Some(WED), Some(sport), Some(3), Some(60)).unwrap();
+        let t = create_task_with(&c, "Gym", Some(WED), Some(sport), Some(3), Some(60), Place::End).unwrap();
         assert_eq!((t.category_id, t.difficulty, t.duration_min), (Some(sport), Some(3), Some(60)));
-        assert!(create_task_with(&c, "Gym", Some(WED), None, Some(11), None).is_err());
-        assert!(create_task_with(&c, "Gym", Some(WED), None, None, Some(0)).is_err());
-        assert!(create_task_with(&c, "Gym", None, Some(9999), None, None).is_err());
+        assert!(create_task_with(&c, "Gym", Some(WED), None, Some(11), None, Place::End).is_err());
+        assert!(create_task_with(&c, "Gym", Some(WED), None, None, Some(0), Place::End).is_err());
+        assert!(create_task_with(&c, "Gym", None, Some(9999), None, None, Place::End).is_err());
         assert_eq!(list_day(&c, WED).unwrap().len(), 1, "fehlgeschlagene Versuche legen nichts an");
     }
 
@@ -3490,7 +3566,7 @@ mod tests {
     fn presets_offer_the_average_measured_duration() {
         let c = conn();
         let timed = |title: &str, day: &str, min: i64, done_at: &str| {
-            let t = create_task_with(&c, title, Some(day), None, None, Some(60)).unwrap();
+            let t = create_task_with(&c, title, Some(day), None, None, Some(60), Place::End).unwrap();
             set_task_done(&c, t.id, true).unwrap();
             c.execute("UPDATE tasks SET done_at = ?1 WHERE id = ?2", params![done_at, t.id]).unwrap();
             c.execute(
@@ -3519,7 +3595,7 @@ mod tests {
     fn estimate_factor_needs_enough_measurements() {
         let c = conn();
         let timed = |i: usize, est: i64, worked_min: i64| {
-            let t = create_task_with(&c, &format!("A{i}"), Some(MON), None, None, Some(est)).unwrap();
+            let t = create_task_with(&c, &format!("A{i}"), Some(MON), None, None, Some(est), Place::End).unwrap();
             set_task_done(&c, t.id, true).unwrap();
             c.execute(
                 "INSERT INTO work_sessions (task_id, started_at, ended_at, manual_sec, day) VALUES (?1, 'x', 'x', ?2, ?3)",
@@ -3545,14 +3621,14 @@ mod tests {
         let c = conn();
         let cats = list_categories(&c).unwrap();
         let (sport, privat) = (cats[2].id, cats[1].id);
-        create_task_with(&c, "Gym", Some(MON), Some(privat), Some(3), Some(30)).unwrap();
-        create_task_with(&c, "gym ", Some(TUE), Some(sport), Some(3), Some(60)).unwrap();
+        create_task_with(&c, "Gym", Some(MON), Some(privat), Some(3), Some(30), Place::End).unwrap();
+        create_task_with(&c, "gym ", Some(TUE), Some(sport), Some(3), Some(60), Place::End).unwrap();
         // jüngste „Gym“ ganz ohne Werte: liefert nichts, zählt aber mit
         create_task(&c, "GYM", Some(WED), None).unwrap();
         create_task(&c, "Einkaufen", Some(WED), None).unwrap();
-        create_task_with(&c, "Übung", None, None, Some(4), None).unwrap();
-        create_task_with(&c, "übung", Some(WED), None, None, Some(15)).unwrap();
-        let gone = create_task_with(&c, "Zahnarzt", Some(WED), None, None, Some(45)).unwrap();
+        create_task_with(&c, "Übung", None, None, Some(4), None, Place::End).unwrap();
+        create_task_with(&c, "übung", Some(WED), None, None, Some(15), Place::End).unwrap();
+        let gone = create_task_with(&c, "Zahnarzt", Some(WED), None, None, Some(45), Place::End).unwrap();
         delete_task(&c, gone.id).unwrap();
 
         let p = task_presets(&c).unwrap();
@@ -3572,9 +3648,9 @@ mod tests {
         let tpl = create_template(&mut c, "Lesen", None, MON).unwrap();
         set_template_duration(&c, tpl.id, Some(20)).unwrap();
         ensure_day(&mut c, TUE).unwrap();
-        create_task_with(&c, "Fahrrad reparieren", None, None, Some(5), None).unwrap();
+        create_task_with(&c, "Fahrrad reparieren", None, None, Some(5), None, Place::End).unwrap();
         let p = task_presets(&c).unwrap();
-        let lesen = p.iter().find(|p| p.title == "Lesen").expect("Daily-Instanz liefert Werte");
+        let lesen = p.iter().find(|p| p.title == "Lesen").expect("Routine liefert Werte");
         assert_eq!((lesen.duration_min, lesen.date.as_deref()), (Some(20), Some(TUE)));
         let rad = p.iter().find(|p| p.title == "Fahrrad reparieren").unwrap();
         assert_eq!(rad.difficulty, Some(5));
@@ -3603,7 +3679,7 @@ mod tests {
         ensure_day(&mut c, WED).unwrap();
         ensure_day(&mut c, WED).unwrap();
         assert_eq!(stats(&c, WED, None).unwrap().days.iter().map(|d| d.missed).sum::<i64>(), 2);
-        // Aufbewahrung räumt ausgeblendete Dailys mit auf
+        // Aufbewahrung räumt ausgeblendete Routinen mit auf
         assert!(retention_preview(&c, "2027-06-01", 90).unwrap() >= 1);
     }
 
@@ -3642,7 +3718,7 @@ mod tests {
         retire_past_dailies(&c, TUE).unwrap();
         assert!(get_task(&c, gym.id).is_err(), "ausgeblendet");
         assert_eq!(stats(&c, TUE, None).unwrap().days.iter().find(|d| d.date == MON).unwrap().missed, 1);
-        // eine andere Aufgabe zu starten beendet „In Arbeit“ der gestrigen Daily ebenso
+        // eine andere Aufgabe zu starten beendet „In Arbeit“ der gestrigen Routine ebenso
         let tpl = create_template(&mut c, "Lesen", None, TUE).unwrap();
         let lesen = list_day(&c, TUE).unwrap().into_iter().find(|t| t.title == "Lesen").unwrap();
         start_work(&mut c, lesen.id, TUE).unwrap();
@@ -3739,9 +3815,9 @@ mod tests {
     #[test]
     fn done_minutes_per_day() {
         let c = conn();
-        let a = create_task_with(&c, "A", Some(MON), None, None, Some(30)).unwrap();
-        let b = create_task_with(&c, "B", Some(MON), None, None, Some(45)).unwrap();
-        create_task_with(&c, "C", Some(TUE), None, None, Some(60)).unwrap();
+        let a = create_task_with(&c, "A", Some(MON), None, None, Some(30), Place::End).unwrap();
+        let b = create_task_with(&c, "B", Some(MON), None, None, Some(45), Place::End).unwrap();
+        create_task_with(&c, "C", Some(TUE), None, None, Some(60), Place::End).unwrap();
         set_task_done(&c, a.id, true).unwrap();
         set_task_done(&c, b.id, true).unwrap();
         let m = done_minutes(&c, MON, WED).unwrap();
@@ -3832,7 +3908,7 @@ mod tests {
     fn copy_to_another_day_or_to_general_keeps_the_original() {
         let mut c = conn();
         let sport = list_categories(&c).unwrap()[2].id;
-        let t = create_task_with(&c, "Bewerbung", Some(WED), Some(sport), Some(4), Some(60)).unwrap();
+        let t = create_task_with(&c, "Bewerbung", Some(WED), Some(sport), Some(4), Some(60), Place::End).unwrap();
         add_subtask(&c, t.id, "Anschreiben").unwrap();
         set_subtask_done(&c, get_task(&c, t.id).unwrap().subtasks[0].id, true).unwrap();
         set_worked_time(&c, t.id, 30 * 60, WED).unwrap();

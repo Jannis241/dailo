@@ -7,7 +7,7 @@ import { DayNote } from "../components/DayNote";
 import { EmptyState } from "../components/Layout";
 import { TaskList } from "../components/TaskList";
 import { api } from "../lib/api";
-import { attempt, useLive, useStore } from "../lib/store";
+import { attemptWith, useLive, useStore } from "../lib/store";
 import type { Postponed, Task } from "../lib/types";
 
 interface Props {
@@ -22,7 +22,7 @@ export function DayPanel({ date, header, between }: Props) {
   const today = useStore((s) => s.today);
   const tasks = useLive(() => api.listDay(date), [date]);
   const postponed = useLive(() => api.listPostponed(date), [date]);
-  // Für zukünftige Tage: Vorschau der Daily Aufgaben, die dort automatisch entstehen
+  // Für zukünftige Tage: Vorschau der Routinen, die dort automatisch entstehen
   const future = date > today;
   const templates = useLive(() => (future ? api.listTemplates() : Promise.resolve([])), [future]);
   const previews = future ? (templates ?? []).filter((t) => t.active && onWeekday(t.weekdays, date)) : [];
@@ -42,8 +42,9 @@ export function DayPanel({ date, header, between }: Props) {
       {between}
       <AddTaskInput
         placeholder={date === today ? "Neue Aufgabe für heute" : "Neue Aufgabe für diesen Tag"}
-        onSubmit={(title, cat, effort) => attempt(() => api.createTask(title, date, cat, effort))}
+        onSubmit={(title, cat, effort, place) => attemptWith(() => api.createTask(title, date, cat, effort, place))}
         suggest
+        top
       />
       <TaskList
         tasks={tasks}

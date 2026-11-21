@@ -21,7 +21,7 @@ import { SortableTaskItem, TaskItem, type TaskContext } from "./TaskItem";
 interface Props {
   tasks: Task[];
   context: TaskContext;
-  /** Vorschau der Daily Aufgaben für zukünftige Tage (noch nicht erzeugt) */
+  /** Vorschau der Routinen für zukünftige Tage (noch nicht erzeugt) */
   previews?: Template[];
   /** von diesem Tag weg verschobene Aufgaben (zählen hier als nicht geschafft) */
   postponed?: Postponed[];
@@ -157,7 +157,7 @@ export function TaskList({ tasks, context, previews = [], postponed = [], doneKe
       </SortableContext>
       {after}
 
-      {/* Daily Aufgaben zukünftiger Tage: unten, damit die tagesspezifischen Aufgaben im Fokus stehen */}
+      {/* Routinen zukünftiger Tage: unten, damit die tagesspezifischen Aufgaben im Fokus stehen */}
       {previews.length > 0 && <DailyPreviews previews={previews} />}
 
       <Collapsible title="Erledigt" testId="section-erledigt" items={done} context={context} storageKey={`dailo-done-${doneKey}`} defaultOpen={!compact} />
@@ -428,7 +428,7 @@ function PostponedRow({ item }: { item: Postponed }) {
 }
 
 /**
- * Daily Aufgaben eines zukünftigen Tages – eine eingeklappte Zeile, damit die
+ * Routinen eines zukünftigen Tages – eine eingeklappte Zeile, damit die
  * Aufgaben dieses Tages im Vordergrund stehen. Ein Klick zeigt die Vorschau.
  */
 function DailyPreviews({ previews }: { previews: Template[] }) {
@@ -444,7 +444,7 @@ function DailyPreviews({ previews }: { previews: Template[] }) {
       >
         <ChevronDown size={14} className={`transition-transform duration-200 ${show ? "" : "-rotate-90"}`} />
         <Repeat size={12} strokeWidth={2.2} />
-        {previews.length} Daily {previews.length === 1 ? "Aufgabe" : "Aufgaben"}
+        {previews.length} {previews.length === 1 ? "Routine" : "Routinen"}
         <span className="font-normal">· werden automatisch erstellt</span>
       </button>
       <AnimatePresence initial={false}>
@@ -470,7 +470,7 @@ function PreviewRow({ template }: { template: Template }) {
   const categories = useStore((s) => s.categories);
   const category = categories.find((c) => c.id === template.categoryId);
   return (
-    <div className="relative flex min-h-[38px] items-center gap-3 py-1.5 pl-3.5 pr-3" title="Daily Aufgabe – wird an diesem Tag automatisch erstellt">
+    <div className="relative flex min-h-[38px] items-center gap-3 py-1.5 pl-3.5 pr-3" title="Routine – wird an diesem Tag automatisch erstellt">
       <div aria-hidden className="pointer-events-none absolute bottom-0 left-[46px] right-2 h-px bg-line/60" />
       <span className="size-[18px] shrink-0 rounded-full border-[1.5px] border-dashed border-ink-3/70" />
       <div className="flex min-w-0 flex-1 items-center gap-3">

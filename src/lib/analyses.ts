@@ -18,7 +18,7 @@ const wdIndex = (iso: string) => {
 };
 /** Tag, an dem eine erledigte Aufgabe zählt (Tagesaufgabe: ihr Tag, allgemeine: Tag des Abhakens). */
 export const doneDay = (t: FactTask) => t.date ?? t.doneAt?.slice(0, 10) ?? null;
-/** Aufgaben, die du selbst angelegt hast (ohne Daily Aufgaben und ausgeblendete verpasste). */
+/** Aufgaben, die du selbst angelegt hast (ohne Routinen und ausgeblendete verpasste). */
 const ownTasks = (data: InsightData) => data.tasks.filter((t) => !t.daily && !t.missed);
 
 // ---------------------------------------------------------------------------
@@ -48,7 +48,7 @@ export interface Recurring {
 
 const recurringCache = new WeakMap<InsightData, Recurring[]>();
 
-/** Aufgaben (ohne Dailys), die du an mindestens 3 verschiedenen Tagen erledigt hast. */
+/** Aufgaben (ohne Routinen), die du an mindestens 3 verschiedenen Tagen erledigt hast. */
 export function recurringTasks(data: InsightData): Recurring[] {
   // mehrere Regeln und die Statistik-Karte fragen dieselben Daten ab
   const cached = recurringCache.get(data);
@@ -166,7 +166,7 @@ export interface FlowBucket {
   done: number;
 }
 
-/** Selbst angelegte und erledigte Aufgaben (ohne Dailys) je Abschnitt. */
+/** Selbst angelegte und erledigte Aufgaben (ohne Routinen) je Abschnitt. */
 export function inflow(data: InsightData, from: string, to: string, gran: Granularity): Map<string, FlowBucket> {
   const out = new Map<string, FlowBucket>();
   for (let d = from; d <= to; d = addDays(d, 1)) {

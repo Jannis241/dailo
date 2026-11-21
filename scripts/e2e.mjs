@@ -137,7 +137,7 @@ async function seedTask(title, date, { category = null, difficulty = null, durat
   if (done) await inv("set_task_done", { id: t.id, done: true });
   return t;
 }
-/** Daily-Vorlage – die Instanz für heute entsteht sofort */
+/** Routine – die Instanz für heute entsteht sofort */
 async function seedDaily(title, { category = null, done = false, today = TODAY } = {}) {
   const tpl = await inv("create_template", { title, categoryId: await catId(category) });
   if (done) {
@@ -182,10 +182,10 @@ async function fresh(today, seed) {
 const scenarios = [];
 const scenario = (name, opts, run) => scenarios.push({ name, today: opts.today ?? TODAY, seed: opts.seed, run });
 
-scenario("Daily Aufgaben & Heute", {}, async () => {
-  await nav("Daily Aufgaben").click();
-  for (const t of ["Supplemente nehmen", "Sport machen", "Lesen"]) await addTask("Neue Daily Aufgabe, z. B. „Supplemente nehmen“", t);
-  check((await main.getByRole("switch").count()) === 3, "3 Daily-Vorlagen angelegt");
+scenario("Routinen & Heute", {}, async () => {
+  await nav("Routinen").click();
+  for (const t of ["Supplemente nehmen", "Sport machen", "Lesen"]) await addTask("Neue Routine, z. B. „Supplemente nehmen“", t);
+  check((await main.getByRole("switch").count()) === 3, "3 Routinen angelegt");
   // Vorlage „Lesen“: Unteraufgabe + Kategorie
   await main.getByText("Lesen", { exact: true }).click();
   await main.getByPlaceholder("Unteraufgabe hinzufügen").fill("20 Seiten");
@@ -198,7 +198,7 @@ scenario("Daily Aufgaben & Heute", {}, async () => {
   await nav("Heute").click();
   // auf die geladene Liste warten statt auf eine feste Zeit (langsamere Rechner, z. B. in der CI)
   await row("Lesen").waitFor();
-  for (const t of ["Supplemente nehmen", "Sport machen", "Lesen"]) check(await isShown(row(t)), `Daily-Instanz „${t}“ heute vorhanden`);
+  for (const t of ["Supplemente nehmen", "Sport machen", "Lesen"]) check(await isShown(row(t)), `Routine „${t}“ heute vorhanden`);
   check((await gone(row("Lesen").locator("text=20 Seiten"))), "Unteraufgabe der Vorlage gilt erst ab morgen (heutige Instanz unverändert)");
 
   await page.getByRole("button", { name: "Kategorie für neue Aufgabe" }).click();
@@ -211,7 +211,7 @@ scenario("Daily Aufgaben & Heute", {}, async () => {
   check(await isShown(row("Mathe lernen").getByText("Schule")), "Kategorie beim Erstellen gesetzt");
   {
     const o = await main.locator("[data-task-title]").evaluateAll((els) => els.map((e) => e.getAttribute("data-task-title")));
-    check(o.join("|") === "Mathe lernen|Einkaufen|Bewerbung schreiben|Supplemente nehmen|Sport machen|Lesen", `Daily Aufgaben stehen unten: ${o.join(", ")}`);
+    check(o.join("|") === "Mathe lernen|Einkaufen|Bewerbung schreiben|Supplemente nehmen|Sport machen|Lesen", `Routinen stehen unten: ${o.join(", ")}`);
   }
 
   // Aufklappen, Notizen, Unteraufgaben
@@ -327,10 +327,10 @@ scenario("Verschieben", { seed: () => seedBasics() }, async () => {
   check((await gone(row("Einkaufen"))) && (await isShown(main.locator('[data-postponed-title="Einkaufen"]'))), "Rückgängig verschiebt wieder auf morgen");
   await shot("02b-verschoben-light");
 
-  // Daily Aufgaben können nicht verschoben werden: Menü bietet es nicht an
+  // Routinen können nicht verschoben werden: Menü bietet es nicht an
   await row("Sport machen").hover();
   await row("Sport machen").getByRole("button", { name: "Aktionen", exact: true }).click();
-  check((await gone(page.getByRole("dialog").getByText("Auf morgen"))), "Daily Aufgaben haben keine Verschieben-Option");
+  check((await gone(page.getByRole("dialog").getByText("Auf morgen"))), "Routinen haben keine Verschieben-Option");
   check((await gone(page.getByRole("dialog").getByText(/Kategorie/))), "Kein „Kategorie“ mehr im …-Menü");
   await page.keyboard.press("Escape");
 });
@@ -351,14 +351,14 @@ scenario("Wochenübersicht & Vorschläge", {
   check(await isShown(section("2026-11-19").locator('[data-task-title="Einkaufen"]')), "„Einkaufen“ erscheint am Donnerstag");
   {
     const previews = section("2026-11-19").getByTestId("daily-previews");
-    check(await isShown(previews.getByText("3 Daily Aufgaben")), "Daily-Vorschau eines künftigen Tages: eine eingeklappte Zeile");
-    check((await previews.getByTitle(/Daily Aufgabe/).count()) === 0, "… die einzelnen Vorlagen erst nach dem Aufklappen");
+    check(await isShown(previews.getByText("3 Routinen")), "Routinen-Vorschau eines künftigen Tages: eine eingeklappte Zeile");
+    check((await previews.getByTitle(/^Routine – wird/).count()) === 0, "… die einzelnen Vorlagen erst nach dem Aufklappen");
     await previews.getByRole("button").first().click();
     await wait(350);
-    check((await previews.getByTitle(/Daily Aufgabe/).count()) === 3, "Aufgeklappt: Vorschau der 3 Daily Aufgaben");
+    check((await previews.getByTitle(/^Routine – wird/).count()) === 3, "Aufgeklappt: Vorschau der 3 Routinen");
     const taskY = (await row("Einkaufen").boundingBox()).y;
     const previewY = (await previews.boundingBox()).y;
-    check(taskY < previewY, "Tagesspezifische Aufgaben stehen über der Daily-Vorschau");
+    check(taskY < previewY, "Tagesspezifische Aufgaben stehen über der Routinen-Vorschau");
   }
   await openDay("2026-11-19");
   check(await isShown(main.getByRole("heading", { name: /Donnerstag, 19\. November/ })), "Klick auf den Tageskopf öffnet den Tag");
@@ -548,7 +548,7 @@ scenario("Dunkles Design & Neu laden", { seed: () => seedBasics() }, async () =>
   await main.getByRole("button", { name: /^Do 19\./ }).click();
   await wait(300);
   await shot("11-woche-dark");
-  await nav("Daily Aufgaben").click();
+  await nav("Routinen").click();
   await wait(300);
   await shot("13-daily-dark");
   await nav("Allgemein").click();
@@ -559,7 +559,7 @@ scenario("Dunkles Design & Neu laden", { seed: () => seedBasics() }, async () =>
   await page.reload();
   await page.getByRole("heading", { name: "18. November" }).waitFor();
   check(await page.evaluate(() => document.documentElement.classList.contains("dark")), "Dark Mode bleibt nach Neustart");
-  check((await row("Sport machen").count()) === 1, "Keine doppelten Daily Aufgaben nach Neustart");
+  check((await row("Sport machen").count()) === 1, "Keine doppelten Routinen nach Neustart");
 });
 
 scenario("Tageswechsel, Tagesnotiz & Überspringen", {
@@ -579,11 +579,11 @@ scenario("Tageswechsel, Tagesnotiz & Überspringen", {
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.getByRole("heading", { name: "19. November" }).waitFor({ timeout: 3000 });
   check(true, "Ansicht springt nach Tageswechsel auf den neuen Tag");
-  check((await row("Sport machen").count()) === 1, "Neue Daily-Instanz für den neuen Tag");
+  check((await row("Sport machen").count()) === 1, "Neue Routine für den neuen Tag");
   check(await isShown(main.getByText("Offen von früheren Tagen")), "Unerledigte Aufgaben von gestern werden angeboten");
   await main.getByText("Offen von früheren Tagen").click();
   await wait(300);
-  check(!(await main.getByText("Sport machen").count() > 1), "Verpasste Daily Aufgaben werden nicht nachgeholt");
+  check(!(await main.getByText("Sport machen").count() > 1), "Verpasste Routinen werden nicht nachgeholt");
   await shot("15-tageswechsel-dark");
 
   console.log("  · Tagesnotiz & Stimmung");
@@ -633,14 +633,14 @@ scenario("Tageswechsel, Tagesnotiz & Überspringen", {
     await wait(400);
     check((await overdueRows.count()) === nOverdue - 1, "Rückgängig holt die übersprungenen Aufgaben zurück");
   }
-  // Daily von heute bewusst auslassen
+  // Routine von heute bewusst auslassen
   const todayCount = async () => {
     const badge = nav("Heute").locator("span.tabular.relative");
     return (await badge.count()) ? Number(await badge.textContent()) : 0;
   };
   const countBefore = await todayCount();
   await row("Sport machen").getByRole("button", { name: "Aktionen" }).click();
-  check((await gone(page.getByRole("dialog").getByText("Auf morgen"))), "Daily: Überspringen ja, Verschieben nein");
+  check((await gone(page.getByRole("dialog").getByText("Auf morgen"))), "Routine: Überspringen ja, Verschieben nein");
   await page.getByRole("dialog").getByRole("button", { name: "Überspringen", exact: true }).click();
   await wait(400);
   check(await isShown(main.getByTestId("section-nicht-gemacht").locator('[data-task-title="Sport machen"]')), "Bereich „Nicht gemacht“ unter der Liste");
@@ -667,8 +667,8 @@ scenario("Tageswechsel, Tagesnotiz & Überspringen", {
   await main.getByRole("button", { name: /^Mi 18\./ }).click();
   await wait(300);
   await openDay("2026-11-18");
-  check((await row("Supplemente nehmen").count()) === 1, "Erledigte Daily Aufgabe von gestern bleibt");
-  check((await gone(row("Lesen"))), "Unerledigte Daily Aufgabe von gestern wurde entfernt");
+  check((await row("Supplemente nehmen").count()) === 1, "Erledigte Routine von gestern bleibt");
+  check((await gone(row("Lesen"))), "Unerledigte Routine von gestern wurde entfernt");
   const skippedRow = main.getByTestId("section-nicht-gemacht").locator(`[data-task-title="${skipTitle}"]`);
   check(await isShown(skippedRow.getByText("Keine Zeit")), "Übersprungene Aufgabe bleibt an ihrem Tag – mit Grund");
   await skippedRow.getByRole("button", { name: "Aktionen" }).click();
@@ -970,16 +970,16 @@ scenario("Klicken, Umbenennen, Rechtsklick, Auch morgen, Woanders hin", { seed: 
       await menu.getByRole("button", { name: "Löschen" }).click();
       await wait(300);
     }
-    // Daily-Etikett führt zur Vorlage
+    // Routine-Etikett führt zur Vorlage
     await nav("Heute").click();
     await wait(300);
-    const badge = main.locator('button[title="Daily Vorlage bearbeiten"]').first();
+    const badge = main.locator('button[title="Routine bearbeiten"]').first();
     const dailyTitle = await badge.locator("xpath=ancestor::*[@data-task-title][1]").getAttribute("data-task-title");
     await badge.click();
     await wait(500);
     check(
       (await main.locator(`[data-template-title="${dailyTitle.replace(" (Buch)", "")}"] [aria-expanded="true"]`).count()) === 1,
-      `Klick auf „Daily“ öffnet die Vorlage „${dailyTitle}“`,
+      `Klick auf „Routine“ öffnet die Vorlage „${dailyTitle}“`,
     );
     // Ziehen in der Wochenübersicht: ⌥ kopiert, „Allgemein“ als Ablagefeld, Tage der Liste nehmen Aufgaben an
     await nav("Wochenübersicht").click();
@@ -1023,7 +1023,7 @@ scenario("Klicken, Umbenennen, Rechtsklick, Auch morgen, Woanders hin", { seed: 
   }
 });
 
-scenario("Daily über Mitternacht in Arbeit", { today: "2026-11-19", seed: () => seedDaily("Lesen", { today: "2026-11-19" }) }, async () => {
+scenario("Routine über Mitternacht in Arbeit", { today: "2026-11-19", seed: () => seedDaily("Lesen", { today: "2026-11-19" }) }, async () => {
   {
     await nav("Heute").click();
     await wait(300);
@@ -1035,7 +1035,7 @@ scenario("Daily über Mitternacht in Arbeit", { today: "2026-11-19", seed: () =>
     await wait(700);
     if (await page.getByRole("alertdialog").count()) await page.getByRole("alertdialog").getByRole("button", { name: "Stimmt so, weiterlaufen" }).click();
     await wait(300);
-    check(await isShown(page.getByTestId("work-indicator").getByText("Lesen")), "Daily bleibt über Mitternacht in Arbeit");
+    check(await isShown(page.getByTestId("work-indicator").getByText("Lesen")), "Routine bleibt über Mitternacht in Arbeit");
     await main.getByText("Offen von früheren Tagen").click();
     await wait(300);
     const od = main.locator("section").filter({ hasText: "Offen von früheren Tagen" }).locator('[data-task-title="Lesen"]');
@@ -1157,7 +1157,7 @@ scenario("Wochenübersicht als Liste", {
 });
 
 scenario("Routinen an Wochentagen", { seed: () => seedDaily("Sport machen") }, async () => {
-  await nav("Daily Aufgaben").click();
+  await nav("Routinen").click();
   await wait(300);
   check(await isShown(main.getByRole("heading", { name: "Deine Routinen" })), "Überschrift „Deine Routinen“");
   await main.getByText("Sport machen", { exact: true }).click();
@@ -1183,7 +1183,7 @@ scenario("Routinen an Wochentagen", { seed: () => seedDaily("Sport machen") }, a
   await nav("Wochenübersicht").click();
   await wait(300);
   check((await section("2026-11-19").getByTestId("daily-previews").count()) === 0, "Donnerstag: keine Vorschau (nicht gewählt)");
-  check(await isShown(section("2026-11-20").getByTestId("daily-previews").getByText("1 Daily Aufgabe")), "Freitag: Vorschau der Routine");
+  check(await isShown(section("2026-11-20").getByTestId("daily-previews").getByText("1 Routine")), "Freitag: Vorschau der Routine");
   check((await section(TODAY).locator('[data-task-title="Sport machen"]').count()) === 1, "Die heutige Aufgabe bleibt (Änderungen gelten ab morgen)");
 });
 
@@ -1222,6 +1222,54 @@ scenario("Tastatur", {
   check(await isShown(row("Vier")), "Rückgängig holt sie zurück");
 });
 
+scenario("Neue Aufgaben direkt unter dem Eingabefeld", {
+  seed: async () => {
+    await seedDaily("Lesen");
+    await seedTask("Alt eins", TODAY);
+    await seedTask("Alt zwei", TODAY);
+    await seedTask("Fahrrad reparieren", null);
+  },
+}, async () => {
+  const order = (scope = main) => scope.locator("[data-task-title]").evaluateAll((els) => els.map((e) => e.getAttribute("data-task-title")));
+  await row("Alt eins").first().waitFor();
+  const input = main.getByPlaceholder("Neue Aufgabe für heute");
+  // schnell hintereinander, ohne zu warten – die Reihenfolge bleibt trotzdem
+  for (const t of ["Neu A", "Neu B", "Neu C"]) {
+    await input.fill(t);
+    await input.press("Enter");
+  }
+  await row("Neu C").first().waitFor();
+  await wait(300);
+  let o = (await order()).join("|");
+  check(o === "Neu A|Neu B|Neu C|Alt eins|Alt zwei|Lesen", `Heute: neue Aufgaben oben, in Tipp-Reihenfolge (${o})`);
+  // Feld verlassen → die nächste beginnt wieder ganz oben
+  await input.press("Escape");
+  await addTask("Neue Aufgabe für heute", "Neu D");
+  await row("Neu D").first().waitFor();
+  await wait(300);
+  o = (await order()).join("|");
+  check(o.startsWith("Neu D|Neu A|Neu B|Neu C|Alt eins"), `Nach dem Verlassen des Felds: wieder ganz oben (${o})`);
+
+  await nav("Allgemein").click();
+  await row("Fahrrad reparieren").first().waitFor();
+  await addTask("Neue allgemeine Aufgabe", "Lampe");
+  await addTask("Neue allgemeine Aufgabe", "Regal");
+  await row("Regal").first().waitFor();
+  await wait(300);
+  o = (await order()).join("|");
+  check(o === "Lampe|Regal|Fahrrad reparieren", `Allgemein: genauso oben (${o})`);
+
+  // Wochenliste: das Feld steht unter dem Tag – dort kommt die Aufgabe ans Ende der eigenen
+  await nav("Wochenübersicht").click();
+  await section(TODAY).locator('[data-task-title="Alt zwei"]').waitFor();
+  await section(TODAY).getByPlaceholder("Aufgabe für heute").fill("Aus der Woche");
+  await section(TODAY).getByPlaceholder("Aufgabe für heute").press("Enter");
+  await section(TODAY).locator('[data-task-title="Aus der Woche"]').waitFor();
+  await wait(300);
+  o = (await order(section(TODAY))).join("|");
+  check(o.endsWith("Alt zwei|Aus der Woche|Lesen"), `Wochenliste: hinter den eigenen Aufgaben, über den Routinen (${o})`);
+});
+
 scenario("Tag abschließen", {
   seed: async () => {
     await inv("set_setting", { key: "day_close_hour", value: "0" }); // im Test zu jeder Uhrzeit
@@ -1238,7 +1286,7 @@ scenario("Tag abschließen", {
   const item = (t) => dlg.locator(`[data-close-title="${t}"]`);
   check(await isShown(dlg), "Die Karte öffnet sich");
   check((await dlg.locator("[data-close-title]").count()) === 4, "Alle offenen Aufgaben stehen darin");
-  check((await item("Lesen").getByRole("button", { name: "Morgen" }).count()) === 0, "Daily: nur Überspringen");
+  check((await item("Lesen").getByRole("button", { name: "Morgen" }).count()) === 0, "Routine: nur Überspringen");
   await item("Wäsche waschen").getByRole("button", { name: "Morgen" }).click();
   await wait(300);
   check(await isShown(item("Wäsche waschen").getByText("→ morgen")), "Morgen: verschoben");
@@ -1396,7 +1444,7 @@ scenario("Statistik (mit 4 Monaten Demo-Verlauf)", { seed: () => backend.exec(de
   await page.locator("#main-scroll").evaluate((el) => el.scrollTo(0, 0));
   await wait(200);
   await shot("20-stats-light");
-  for (const h of ["Verlauf", "Aktivitätskalender", "Wochentage", "Tageszeit", "Was auf dich zukommt", "Kategorien", "Übersprungen & verschoben", "Stimmung", "Daily Aufgaben",
+  for (const h of ["Verlauf", "Aktivitätskalender", "Wochentage", "Tageszeit", "Was auf dich zukommt", "Kategorien", "Übersprungen & verschoben", "Stimmung", "Routinen",
     "Rückblick", "Zufluss & Erledigt", "Wiederkehrende Aufgaben", "Wie lange Offenes schon wartet"])
     check(await isShown(main.getByRole("heading", { name: h, exact: true })), `Statistik-Abschnitt „${h}“`);
   check(await isShown(main.getByRole("img", { name: "Stimmung pro Tag im letzten Jahr" })), "Stimmungskalender");
@@ -1447,15 +1495,15 @@ scenario("Statistik (mit 4 Monaten Demo-Verlauf)", { seed: () => backend.exec(de
   {
     const card = main.getByTestId("recurring-card");
     await card.scrollIntoViewIfNeeded();
-    const first = card.locator("[data-recurring-title]").filter({ has: page.getByRole("button", { name: /Als Daily anlegen/ }) }).first();
+    const first = card.locator("[data-recurring-title]").filter({ has: page.getByRole("button", { name: /Als Routine anlegen/ }) }).first();
     const title = await first.getAttribute("data-recurring-title");
     await first.hover();
-    await first.getByRole("button", { name: /Als Daily anlegen/ }).click();
+    await first.getByRole("button", { name: /Als Routine anlegen/ }).click();
     await wait(600);
     check(
       (await isShown(main.getByRole("heading", { name: "Deine Routinen" }))) &&
         (await isShown(main.locator(`[data-template-title="${title}"]`).getByRole("group", { name: "Wochentage" }))),
-      `„Als Daily anlegen“ öffnet die neue Routine „${title}“ mit der Wochentag-Auswahl`,
+      `„Als Routine anlegen“ öffnet die neue Routine „${title}“ mit der Wochentag-Auswahl`,
     );
   }
 

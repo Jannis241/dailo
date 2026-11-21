@@ -97,7 +97,7 @@ interface Ctx {
   postponed: FactPostponed[];
   /** Stimmung je Tag */
   moods: Map<string, number>;
-  /** Tagesaufgaben + verpasste Dailys + Verschiebungen an abgeschlossenen Tagen (vor heute) */
+  /** Tagesaufgaben + verpasste Routinen + Verschiebungen an abgeschlossenen Tagen (vor heute) */
   closedDays: Map<string, Planned[]>;
   /** abgeschlossene Kalendertage seit Start */
   calendar: string[];
@@ -115,7 +115,7 @@ interface Ctx {
 }
 
 function context(full: InsightData, categories: Category[], templates: Template[]): Ctx {
-  // Verpasste Dailys mit gemessener Zeit stehen schon in `missed` – als Aufgabe
+  // Verpasste Routinen mit gemessener Zeit stehen schon in `missed` – als Aufgabe
   // zählen sie nicht noch einmal (ihre Zeit bleibt über `full.work` erhalten).
   const data = { ...full, tasks: full.tasks.filter((t) => !t.missed) };
   const today = data.today;
@@ -407,7 +407,7 @@ const plannedPerDay: Rule = (c) => {
     id: "planung.pro-tag",
     topic: "planung",
     title: `${num(mean(counts))} Aufgaben pro Tag`,
-    text: `So viel nimmst du dir im Schnitt pro Tag vor – davon ${num(mean(daily))} Daily Aufgaben und ${num(mean(counts) - mean(daily))} besondere Aufgaben.`,
+    text: `So viel nimmst du dir im Schnitt pro Tag vor – davon ${num(mean(daily))} Routinen und ${num(mean(counts) - mean(daily))} besondere Aufgaben.`,
     weight: 0.25,
   };
 };
@@ -429,7 +429,7 @@ const estimates: Rule = (c) => {
 };
 
 // ---------------------------------------------------------------------------
-// Routinen (Daily Aufgaben)
+// Routinen
 // ---------------------------------------------------------------------------
 
 function dailyRecords(c: Ctx) {
@@ -517,7 +517,7 @@ const dailyOverall: Rule = (c) => {
     id: "routinen.gesamt",
     topic: "routinen",
     title: `${pct(done / total)} deiner Routinen geschafft`,
-    text: `Insgesamt hast du ${plural(done, "Daily Aufgabe", "Daily Aufgaben")} erledigt. An ${plural(perfectDays, "Tag", "Tagen")} hast du alle Routinen geschafft.`,
+    text: `Insgesamt hast du ${plural(done, "Routine", "Routinen")} erledigt. An ${plural(perfectDays, "Tag", "Tagen")} hast du alle Routinen geschafft.`,
     weight: 0.35,
   };
 };
@@ -984,7 +984,7 @@ const oldestOverdue: Rule = (c) => {
 // Übersprungen (bewusst nicht gemacht)
 // ---------------------------------------------------------------------------
 
-/** Geplantes abgeschlossener Tage inkl. Verschiebungen (ohne verpasste Dailys, die nur gezählt werden). */
+/** Geplantes abgeschlossener Tage inkl. Verschiebungen (ohne verpasste Routinen, die nur gezählt werden). */
 const closedTasks = (c: Ctx, manualOnly = false) =>
   c.planned.filter((t) => t.date && t.date < c.today && (!manualOnly || !t.daily));
 const skipShare = (items: FactTask[]) => (items.length ? items.filter((t) => t.skipped).length / items.length : 0);

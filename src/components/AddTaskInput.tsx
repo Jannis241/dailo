@@ -1,7 +1,7 @@
 import { Clock, CornerDownLeft, History, Plus, Tag } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useId, useRef, useState } from "react";
-import { api } from "../lib/api";
+import { api, type NewTaskPlace } from "../lib/api";
 import { formatRelativeInline } from "../lib/dates";
 import { matchPresets, presetCategory } from "../lib/presets";
 import { useStore } from "../lib/store";
@@ -18,7 +18,16 @@ export interface TaskEffort {
 
 interface Props {
   placeholder: string;
-  onSubmit: (title: string, categoryId: number | null, effort?: TaskEffort) => Promise<unknown> | void;
+  /**
+   * Legt an. `false`/`null` = hat nicht geklappt (der Text kommt zurück); die
+   * angelegte Aufgabe (mit `id`) braucht es für die Reihenfolge bei `top`.
+   */
+  onSubmit: (
+    title: string,
+    categoryId: number | null,
+    effort: TaskEffort | undefined,
+    place: NewTaskPlace,
+  ) => Promise<{ id: number } | boolean | null> | void;
   /** reagiert auf ⌘N */
   autoFocusSignal?: boolean;
   /**
@@ -28,15 +37,21 @@ interface Props {
   suggest?: boolean;
   /** schmale, zurückhaltende Zeile (Wochenliste) */
   compact?: boolean;
+  /**
+   * Neue Aufgaben direkt unter dem Feld statt hinter den eigenen Aufgaben –
+   * mehrere hintereinander getippte bleiben in ihrer Reihenfolge.
+   */
+  top?: boolean;
 }
 
 /** Schnelleingabe: Titel tippen, Enter – fertig. Optional mit Kategorie. */
-export function AddTaskInput({ placeholder, onSubmit, autoFocusSignal = true, suggest = false, compact = false }: Props) {
+export function AddTaskInput({ placeholder, onSubmit, autoFocusSignal = true, suggest = false, compact = false, top = false }: Props) {
   const [value, setValue] = useState("");
   const categoryId = useStore((s) => s.newTaskCategory);
   const setCategoryId = useStore((s) => s.setNewTaskCategory);
   const [pickOpen, setPickOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const tagBtn = useRef<HTMLButtonElement>(null);
   const categories = useStore((s) => s.categories);
   const focusSignal = useStore((s) => s.focusNewTask);
@@ -60,14 +75,27 @@ export function AddTaskInput({ placeholder, onSubmit, autoFocusSignal = true, su
     if (categoryId !== null && !category) setCategoryId(null);
   }, [category, categoryId, setCategoryId]);
 
+  // Serie: Solange du im Feld bleibst, kommt jede neue Aufgabe hinter die zuvor
+  // getippte (sonst ganz oben). Nacheinander gespeichert, damit auch schnelles
+  // Tippen die Reihenfolge nicht durcheinanderbringt.
+  const lastAdded = useRef<number | null>(null);
+  // Klick auf den Kategorie-Knopf (WebKit fokussiert Knöpfe beim Klicken nicht)
+  const pickingCategory = useRef(false);
+  const queue = useRef<Promise<void>>(Promise.resolve());
   const create = async (title: string, cat: number | null, effort?: TaskEffort) => {
     const typed = value;
     setValue("");
     setListOpen(false);
     setActive(-1);
-    const ok = await onSubmit(title, cat, effort);
-    // hat das Speichern nicht geklappt, ist der getippte Text wieder da
-    if (ok === false) setValue((v) => v || typed);
+    const run = queue.current.then(async () => {
+      const place: NewTaskPlace = !top ? "end" : lastAdded.current !== null ? { after: lastAdded.current } : "top";
+      const res = await onSubmit(title, cat, effort, place);
+      // hat das Speichern nicht geklappt, ist der getippte Text wieder da
+      if (res === false || res === null) setValue((v) => v || typed);
+      else if (top && res && typeof res === "object") lastAdded.current = res.id;
+    });
+    queue.current = run;
+    await run;
     input.current?.focus();
     loadPresets();
   };
@@ -80,7 +108,7 @@ export function AddTaskInput({ placeholder, onSubmit, autoFocusSignal = true, su
     create(p.title, presetCategory(p, categoryId), { difficulty: p.difficulty, durationMin: p.measuredMin ?? p.durationMin });
 
   return (
-    <div className={compact ? "relative" : "relative mb-4"}>
+    <div ref={root} className={compact ? "relative" : "relative mb-4"}>
       <div
         className={`group/add flex items-center gap-2.5 border pr-1.5 transition-[border-color,background-color,box-shadow] focus-within:border-accent/45 focus-within:bg-surface focus-within:shadow-[0_0_0_3px_var(--accent-softer)] ${
           compact
@@ -97,8 +125,17 @@ export function AddTaskInput({ placeholder, onSubmit, autoFocusSignal = true, su
             setListOpen(true);
             setActive(-1);
           }}
-          onFocus={loadPresets}
-          onBlur={() => setListOpen(false)}
+          onFocus={() => {
+            pickingCategory.current = false;
+            loadPresets();
+          }}
+          onBlur={(e) => {
+            setListOpen(false);
+            // Feld verlassen (nicht nur zur Kategorie) → die nächste Aufgabe beginnt wieder oben
+            const toCategory = pickingCategory.current || root.current?.contains(e.relatedTarget as Node | null);
+            pickingCategory.current = false;
+            if (!toCategory) lastAdded.current = null;
+          }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             if ((e.key === "ArrowDown" || e.key === "ArrowUp") && matches.length) {
@@ -139,6 +176,7 @@ export function AddTaskInput({ placeholder, onSubmit, autoFocusSignal = true, su
         <button
           ref={tagBtn}
           type="button"
+          onPointerDown={() => (pickingCategory.current = true)}
           onClick={() => setPickOpen((o) => !o)}
           aria-label="Kategorie für neue Aufgabe"
           title="Kategorie für neue Aufgaben"

@@ -85,7 +85,7 @@ function Overdue({ today }: { today: string }) {
   const [open, setOpen] = useState(false);
   if (!overdue?.length) return null;
 
-  // Daily Aufgaben (z. B. über Mitternacht in Arbeit) bleiben an ihrem Tag
+  // Routinen (z. B. über Mitternacht in Arbeit) bleiben an ihrem Tag
   const movable = overdue.filter((t) => t.kind !== "daily");
   const moveAll = async () => {
     const ids = movable.map((t) => ({ ...t }));

@@ -70,7 +70,7 @@ export function WeekView() {
   };
 
   return (
-    // Tag oder „Allgemein“: verschieben, mit ⌥ kopieren (Daily Aufgaben bleiben an ihrem Tag)
+    // Tag oder „Allgemein“: verschieben, mit ⌥ kopieren (Routinen bleiben an ihrem Tag)
     <DragBoard onDrop={(task, date, copy) => (copy && task.kind !== "daily" ? copyTask(task, date) : moveTask(task, date))}>
       <Page>
         <ViewHeader eyebrow="Wochenübersicht" title="Deine nächsten Tage" />

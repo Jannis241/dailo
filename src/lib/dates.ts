@@ -96,7 +96,7 @@ export function formatRelativeInline(iso: string, today: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Wochentage einer Daily-Vorlage: Bitmaske, Bit 0 = Montag … Bit 6 = Sonntag
+// Wochentage einer Routine: Bitmaske, Bit 0 = Montag … Bit 6 = Sonntag
 // ---------------------------------------------------------------------------
 
 export const ALL_WEEKDAYS = 127;

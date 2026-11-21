@@ -47,7 +47,7 @@ pub fn exec(state: &AppState, sql: &str) -> Result<(), String> {
         let db = state.db.lock().map_err(|_| "Datenbank gesperrt.")?;
         db.as_ref().ok_or("Keine Datenbank.")?.execute_batch(sql).map_err(|e| e.to_string())?;
     }
-    // neue Daten: den heutigen Tag (Daily Aufgaben usw.) neu vorbereiten
+    // neue Daten: den heutigen Tag (Routinen usw.) neu vorbereiten
     forget_prepared_day(state);
     Ok(())
 }

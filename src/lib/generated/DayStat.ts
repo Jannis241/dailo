@@ -5,7 +5,7 @@
  */
 export type DayStat = { date: string, 
 /**
- * Aufgaben an diesem Tag (inkl. Daily Aufgaben)
+ * Aufgaben an diesem Tag (inkl. Routinen)
  */
 total: number, done: number, 
 /**
@@ -21,6 +21,6 @@ postponed: number,
  */
 mood: number | null, dailyTotal: number, dailyDone: number, dailySkipped: number, 
 /**
- * verpasste (entfernte) Daily Aufgaben
+ * verpasste (entfernte) Routinen
  */
 missed: number, minutesPlanned: number, minutesDone: number, };

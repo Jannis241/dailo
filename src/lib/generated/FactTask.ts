@@ -17,6 +17,6 @@ skippedAt: string | null, skipReason: "time" | "obsolete" | "motivation" | "othe
  */
 created: string, difficulty: number | null, duration: number | null, categoryId: number | null, templateId: number | null, title: string, subtasks: number, subtasksDone: number, notes: boolean, 
 /**
- * verpasste Daily mit gemessener Zeit (ausgeblendet, zählt als verpasst)
+ * verpasste Routine mit gemessener Zeit (ausgeblendet, zählt als verpasst)
  */
 missed: boolean, };

@@ -28,7 +28,7 @@ describe("Wiederkehrende Aufgaben", () => {
     expect(r).toMatchObject({ title: "Gym", count: 4, gap: 3, last: "2026-11-08", daysSince: 11, due: true, estimateMin: 60, measuredMin: 72, measuredN: 3 });
   });
 
-  it("eingeplant = nicht fällig; zu selten = keine wiederkehrende Aufgabe; Dailys zählen nicht", () => {
+  it("eingeplant = nicht fällig; zu selten = keine wiederkehrende Aufgabe; Routinen zählen nicht", () => {
     const tasks = [gym("2026-11-01"), gym("2026-11-03"), gym("2026-11-05"), gym("2026-11-21", { done: false, doneAt: null })];
     expect(recurringTasks(data(tasks))[0]).toMatchObject({ planned: "2026-11-21", due: false });
     expect(recurringTasks(data([gym("2026-11-01"), gym("2026-11-03")]))).toEqual([]);
@@ -74,7 +74,7 @@ describe("Zufluss, Kategorien, Alter", () => {
     task({ created: "2026-11-01", date: "2026-11-02" }),
   ];
 
-  it("zählt Angelegtes und Erledigtes ohne Dailys je Abschnitt", () => {
+  it("zählt Angelegtes und Erledigtes ohne Routinen je Abschnitt", () => {
     const f = inflow(data(tasks), "2026-11-16", TODAY, "day");
     expect(f.get("2026-11-16")).toEqual({ key: "2026-11-16", created: 2, done: 0 });
     expect(f.get("2026-11-17")!.done).toBe(1);

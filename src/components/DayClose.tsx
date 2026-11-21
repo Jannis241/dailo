@@ -132,7 +132,7 @@ function DayCloseDialog({ open, onClose }: { open: boolean; onClose: () => void 
                       {t.title}
                       {daily && (
                         <span className="ml-2 inline-flex items-center gap-1 text-[11.5px] text-ink-3" title="Bleibt sie offen, gilt sie um Mitternacht als verpasst">
-                          <Repeat size={11} /> Daily
+                          <Repeat size={11} /> Routine
                         </span>
                       )}
                     </span>

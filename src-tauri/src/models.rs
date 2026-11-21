@@ -62,7 +62,7 @@ pub struct Task {
     pub running_since: Option<String>,
     /// gearbeitete Sekunden ohne die laufende Sitzung
     pub worked_sec: i64,
-    /// Daily Aufgabe, deren Vorlage gelöscht wurde
+    /// Routine, deren Vorlage gelöscht wurde
     pub template_deleted: bool,
 }
 
@@ -187,7 +187,7 @@ pub struct DataInfo {
 #[cfg_attr(test, derive(TS), ts(export))]
 pub struct DayStat {
     pub date: String,
-    /// Aufgaben an diesem Tag (inkl. Daily Aufgaben)
+    /// Aufgaben an diesem Tag (inkl. Routinen)
     pub total: i64,
     pub done: i64,
     /// bewusst übersprungen (zählt als nicht geschafft)
@@ -199,7 +199,7 @@ pub struct DayStat {
     pub daily_total: i64,
     pub daily_done: i64,
     pub daily_skipped: i64,
-    /// verpasste (entfernte) Daily Aufgaben
+    /// verpasste (entfernte) Routinen
     pub missed: i64,
     pub minutes_planned: i64,
     pub minutes_done: i64,
@@ -303,7 +303,7 @@ pub struct FactTask {
     pub subtasks: i64,
     pub subtasks_done: i64,
     pub notes: bool,
-    /// verpasste Daily mit gemessener Zeit (ausgeblendet, zählt als verpasst)
+    /// verpasste Routine mit gemessener Zeit (ausgeblendet, zählt als verpasst)
     pub missed: bool,
 }
 

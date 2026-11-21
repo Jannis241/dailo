@@ -302,7 +302,7 @@ export function LeadAndRecords({ all, data, from }: { all: Stats; data: InsightD
   return (
     <div className="grid gap-5 lg:grid-cols-2">
       <Card className="p-5" data-testid="lead-card">
-        <SectionTitle icon={<Hourglass size={15} />} sub="Vom Anlegen bis zum Erledigen (ohne Dailys)">
+        <SectionTitle icon={<Hourglass size={15} />} sub="Vom Anlegen bis zum Erledigen (ohne Routinen)">
           Liegezeit
         </SectionTitle>
         {lead.n ? (

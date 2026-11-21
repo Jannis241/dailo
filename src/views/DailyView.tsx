@@ -40,9 +40,9 @@ export function DailyView() {
   return (
     <Page>
       <ViewHeader
-        eyebrow="Daily Aufgaben"
+        eyebrow="Routinen"
         title="Deine Routinen"
-        subtitle="Aufgaben, die regelmäßig anstehen – jeden Tag oder an festen Wochentagen. Sie erscheinen an diesen Tagen automatisch als eigene Aufgaben in deiner Tagesliste. Verpasste Daily Aufgaben werden nicht nachgeholt."
+        subtitle="Aufgaben, die regelmäßig anstehen – jeden Tag oder an festen Wochentagen. Sie erscheinen an diesen Tagen automatisch als eigene Aufgaben in deiner Tagesliste. Verpasste Routinen werden nicht nachgeholt."
         right={
           order.length > 0 && (
             <div className="text-right text-[12px] leading-tight text-ink-3">
@@ -53,13 +53,13 @@ export function DailyView() {
         }
       />
       <AddTaskInput
-        placeholder="Neue Daily Aufgabe, z. B. „Supplemente nehmen“"
+        placeholder="Neue Routine, z. B. „Supplemente nehmen“"
         onSubmit={(title, cat) => attempt(() => api.createTemplate(title, cat))}
       />
       {templates && order.length === 0 && (
         <EmptyState
           icon={<Repeat size={20} />}
-          title="Noch keine Daily Aufgaben"
+          title="Noch keine Routinen"
           text="Lege Routinen wie „Sport machen“ oder „Lesen“ an – sie erscheinen ab heute automatisch, jeden Tag oder an den Wochentagen, die du wählst."
         />
       )}
@@ -74,7 +74,7 @@ export function DailyView() {
       </DndContext>
       {order.length > 0 && (
         <p className="mt-5 text-[12px] leading-relaxed text-ink-3">
-          Änderungen gelten ab der nächsten erzeugten Aufgabe – die Aufgabe von heute bleibt unverändert. Deaktivierte Daily Aufgaben werden nicht erzeugt, bis du sie wieder einschaltest.
+          Änderungen gelten ab der nächsten erzeugten Aufgabe – die Aufgabe von heute bleibt unverändert. Deaktivierte Routinen werden nicht erzeugt, bis du sie wieder einschaltest.
         </p>
       )}
     </Page>
@@ -103,7 +103,7 @@ function TemplateItem({
   useEffect(() => {
     if (!expanded) setEditingTitle(false);
   }, [expanded]);
-  // vom Daily-Etikett einer Aufgabe hierher gesprungen: diese Vorlage öffnen
+  // vom Routine-Etikett einer Aufgabe hierher gesprungen: diese Vorlage öffnen
   useEffect(() => {
     if (focus !== template.id) return;
     setExpanded(true);
@@ -130,7 +130,7 @@ function TemplateItem({
 
   const remove = async () => {
     const ok = await confirmDialog({
-      title: "Daily Aufgabe löschen?",
+      title: "Routine löschen?",
       message: (
         <>
           „{template.title}“ wird ab morgen nicht mehr erstellt. Bereits erstellte Aufgaben – auch die von heute – und ihre Statistik bleiben erhalten.
@@ -167,7 +167,7 @@ function TemplateItem({
             role="button"
             tabIndex={0}
             aria-expanded={expanded}
-            aria-label={`Daily Aufgabe „${template.title}“`}
+            aria-label={`Routine „${template.title}“`}
             onClick={onRowClick}
             onDoubleClick={onRowDoubleClick}
             onMouseDown={(e) => e.detail > 1 && e.preventDefault()}
@@ -231,7 +231,7 @@ function TemplateItem({
               />
               <button
                 type="button"
-                aria-label="Daily Aufgabe löschen"
+                aria-label="Routine löschen"
                 onClick={remove}
                 className={`grid size-7 place-items-center rounded-lg text-ink-3 transition hover:bg-surface-2 hover:text-danger focus-visible:opacity-100 ${
                   expanded ? "" : "opacity-0 group-hover/row:opacity-100"
@@ -360,7 +360,7 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
   );
 }
 
-/** An welchen Wochentagen die Daily Aufgabe erscheint – mindestens einer bleibt gewählt. */
+/** An welchen Wochentagen die Routine erscheint – mindestens einer bleibt gewählt. */
 function WeekdayField({ template }: { template: Template }) {
   const toggle = (bit: number) => {
     const next = template.weekdays ^ bit;

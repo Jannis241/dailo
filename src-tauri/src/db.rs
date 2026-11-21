@@ -56,7 +56,7 @@ CREATE TABLE tasks (
 );
 CREATE INDEX idx_tasks_date ON tasks(date, position);
 CREATE INDEX idx_tasks_source ON tasks(source_task_id);
--- Pro Vorlage und Tag kann es höchstens eine Daily-Instanz geben.
+-- Pro Vorlage und Tag kann es höchstens eine Routine geben.
 CREATE UNIQUE INDEX idx_tasks_daily_unique ON tasks(template_id, date) WHERE template_id IS NOT NULL;
 
 CREATE TABLE subtasks (
@@ -69,7 +69,7 @@ CREATE TABLE subtasks (
 CREATE INDEX idx_subtasks_task ON subtasks(task_id, position);
 
 -- Merkt sich, für welche Vorlage an welchem Tag bereits eine Instanz erzeugt wurde.
--- Dadurch erscheint eine Daily Aufgabe, die man an einem Tag gelöscht hat,
+-- Dadurch erscheint eine Routine, die man an einem Tag gelöscht hat,
 -- beim nächsten Start nicht erneut.
 CREATE TABLE daily_generations (
     template_id INTEGER NOT NULL REFERENCES daily_templates(id) ON DELETE CASCADE,
@@ -83,8 +83,8 @@ CREATE TABLE settings (
 );
 "#;
 
-/// Version 2: Schwierigkeit & geschätzte Dauer, Protokoll verpasster Daily
-/// Aufgaben (für Statistiken) und neue Einstellungen.
+/// Version 2: Schwierigkeit & geschätzte Dauer, Protokoll verpasster Routinen
+/// (für Statistiken) und neue Einstellungen.
 const MIGRATION_V2: &str = r#"
 ALTER TABLE tasks ADD COLUMN difficulty INTEGER CHECK (difficulty BETWEEN 1 AND 10);
 ALTER TABLE tasks ADD COLUMN duration_min INTEGER CHECK (duration_min BETWEEN 1 AND 1440);
@@ -93,7 +93,7 @@ ALTER TABLE daily_templates ADD COLUMN duration_min INTEGER CHECK (duration_min 
 CREATE INDEX idx_tasks_done_at ON tasks(done_at);
 CREATE INDEX idx_tasks_template ON tasks(template_id, date);
 
--- Verpasste Daily Aufgaben werden aus der Tagesliste entfernt. Damit Statistiken
+-- Verpasste Routinen werden aus der Tagesliste entfernt. Damit Statistiken
 -- (Erfüllungsquote, Serien) trotzdem stimmen, wird hier nur festgehalten,
 -- dass sie an diesem Tag geplant, aber nicht erledigt war.
 CREATE TABLE missed_dailies (
@@ -141,9 +141,9 @@ CREATE INDEX idx_work_sessions_task ON work_sessions(task_id);
 "#;
 
 /// Version 6:
-/// * Verpasste Daily Aufgaben mit gemessener Zeit werden nicht mehr gelöscht,
+/// * Verpasste Routinen mit gemessener Zeit werden nicht mehr gelöscht,
 ///   sondern nur ausgeblendet (`missed_at`) – so bleibt ihre Arbeitszeit erhalten.
-/// * Daily-Vorlagen werden nur noch als gelöscht markiert, damit ihre Statistik
+/// * Routinen werden nur noch als gelöscht markiert, damit ihre Statistik
 ///   (Quote, Serien) erhalten bleibt.
 /// * Teilindizes für offene Aufgaben und die Aufgabe in Arbeit (schnellere Listen).
 const MIGRATION_V6: &str = r#"
@@ -164,7 +164,7 @@ ALTER TABLE work_sessions ADD COLUMN day TEXT;
 /// Bestehende Nachträge: Tag der Aufgabe, wenn er vor dem Eintragen lag, sonst
 /// der Tag des Eintragens (also nie in der Zukunft).
 /// Version 8 (Dailo 1.5):
-/// - Daily Aufgaben an festen Wochentagen: Bitmaske, Bit 0 = Montag … Bit 6 = Sonntag (127 = jeden Tag).
+/// - Routinen an festen Wochentagen: Bitmaske, Bit 0 = Montag … Bit 6 = Sonntag (127 = jeden Tag).
 /// - Schwierigkeit in 5 statt 10 Stufen: aufgerundet halbiert (1–2 → 1, 3–4 → 2, 5–6 → 3, 7–8 → 4, 9–10 → 5).
 const MIGRATION_V8: &str = r#"
 ALTER TABLE daily_templates ADD COLUMN weekdays INTEGER NOT NULL DEFAULT 127;

@@ -37,7 +37,7 @@ impl AppState {
             .ok_or_else(|| AppError::msg("Datenordner nicht verfügbar."))
     }
 
-    /// Stellt sicher, dass der heutige Tag vorbereitet ist (Daily Aufgaben,
+    /// Stellt sicher, dass der heutige Tag vorbereitet ist (Routinen,
     /// Tagessicherung). Läuft pro Kalendertag nur einmal wirklich.
     fn prepare_today(&self) -> AppResult<String> {
         let today = repo::local_today();
@@ -124,6 +124,8 @@ pub fn day_summaries(state: State<AppState>, from: String, to: String) -> AppRes
     state.with(|c| repo::day_summaries(c, &from, &to))
 }
 
+/// Platz in der Liste: `after` = direkt hinter dieser Aufgabe, `top` = ganz oben,
+/// sonst hinter die eigenen Aufgaben (über den Routinen).
 #[tauri::command]
 pub fn create_task(
     state: State<AppState>,
@@ -132,8 +134,15 @@ pub fn create_task(
     category_id: Option<i64>,
     difficulty: Option<i64>,
     duration_min: Option<i64>,
+    top: Option<bool>,
+    after: Option<i64>,
 ) -> AppResult<Task> {
-    state.with(|c| repo::create_task_with(c, &title, date.as_deref(), category_id, difficulty, duration_min))
+    let place = match (after, top) {
+        (Some(id), _) => repo::Place::After(id),
+        (None, Some(true)) => repo::Place::Top,
+        _ => repo::Place::End,
+    };
+    state.with(|c| repo::create_task_with(c, &title, date.as_deref(), category_id, difficulty, duration_min, place))
 }
 
 /// Werte früherer Aufgaben je Titel – für Vorschläge beim Anlegen.
@@ -242,7 +251,7 @@ pub fn stop_work(state: State<AppState>, id: i64) -> AppResult<()> {
     let today = state.prepare_today()?;
     state.with(|c| {
         repo::stop_work(c, id)?;
-        // eine Daily von gestern, die nicht mehr in Arbeit ist, gilt als verpasst
+        // eine Routine von gestern, die nicht mehr in Arbeit ist, gilt als verpasst
         repo::retire_past_dailies(c, &today)
     })
 }
@@ -350,7 +359,7 @@ pub fn reorder_subtasks(state: State<AppState>, task_id: i64, ids: Vec<i64>) -> 
     state.with(|c| repo::reorder_subtasks(c, task_id, &ids))
 }
 
-// --- Daily-Vorlagen ---------------------------------------------------------
+// --- Routinen ---------------------------------------------------------
 
 #[tauri::command]
 pub fn list_templates(state: State<AppState>) -> AppResult<Vec<Template>> {

@@ -8,7 +8,7 @@ import { CategoryLabel } from "./CategoryPicker";
 import { EffortMeta } from "./Effort";
 import type { TaskContext } from "./TaskItem";
 
-/** Zweite Zeile einer Aufgabe: Daily, Kategorie, Dauer, Zeit, Unteraufgaben, Notizen, eingeplant (die Schwierigkeit nur in den Details). */
+/** Zweite Zeile einer Aufgabe: Routine, Kategorie, Dauer, Zeit, Unteraufgaben, Notizen, eingeplant (die Schwierigkeit nur in den Details). */
 export function TaskMeta({
   task, context, expanded, skipped, working,
 }: {
@@ -47,16 +47,16 @@ export function TaskMeta({
                   useStore.getState().openTemplate(task.templateId!);
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
-                title="Daily Vorlage bearbeiten"
+                title="Routine bearbeiten"
                 className="-mx-1 inline-flex items-center gap-1 rounded px-1 text-accent-text/80 hover:bg-accent-soft hover:text-accent-text"
               >
                 <Repeat size={11} strokeWidth={2.2} />
-                Daily
+                Routine
               </button>
             ) : (
-              <span className="inline-flex items-center gap-1 text-accent-text/80" title="Daily Aufgabe – wiederholt sich regelmäßig">
+              <span className="inline-flex items-center gap-1 text-accent-text/80" title="Routine – wiederholt sich regelmäßig">
                 <Repeat size={11} strokeWidth={2.2} />
-                Daily
+                Routine
               </span>
             ))}
           {context === "overdue" && task.date && (

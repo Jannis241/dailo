@@ -248,7 +248,7 @@ export function formatFactor(f: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// Zeit je Daily
+// Zeit je Routine
 // ---------------------------------------------------------------------------
 
 export interface DailyTime {

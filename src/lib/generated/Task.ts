@@ -43,6 +43,6 @@ runningSince: string | null,
  */
 workedSec: number, 
 /**
- * Daily Aufgabe, deren Vorlage gelöscht wurde
+ * Routine, deren Vorlage gelöscht wurde
  */
 templateDeleted: boolean, };

@@ -11,7 +11,7 @@ const ITEMS: { view: View; label: string; icon: ReactNode; key: string }[] = [
   { view: "today", label: "Heute", icon: <Sun size={17} />, key: "1" },
   { view: "week", label: "Wochenübersicht", icon: <CalendarDays size={17} />, key: "2" },
   { view: "general", label: "Allgemein", icon: <Inbox size={17} />, key: "3" },
-  { view: "daily", label: "Daily Aufgaben", icon: <Repeat size={17} />, key: "4" },
+  { view: "daily", label: "Routinen", icon: <Repeat size={17} />, key: "4" },
   { view: "stats", label: "Statistik", icon: <ChartColumn size={17} />, key: "5" },
   { view: "settings", label: "Einstellungen", icon: <Settings2 size={17} />, key: "6" },
 ];

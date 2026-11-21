@@ -140,13 +140,13 @@ export function RecurringCard({ data }: { data: InsightData }) {
   const today = useStore((s) => s.today);
   const cat = useCatName();
   const rows = useMemo(() => recurringTasks(data).slice(0, 8), [data]);
-  // Titel, für die es schon eine Daily Aufgabe gibt
+  // Titel, für die es schon eine Routine gibt
   const templates = useLive(() => api.listTemplates(), []);
   const routine = new Set((templates ?? []).map((t) => t.title.trim().toLowerCase()));
   if (!rows.length) return null;
   return (
     <Card className="p-5" data-testid="recurring-card">
-      <SectionTitle icon={<RotateCw size={15} />} sub="Aufgaben (ohne Daily Aufgaben), die du immer wieder erledigst – seit Beginn">
+      <SectionTitle icon={<RotateCw size={15} />} sub="Aufgaben (ohne Routinen), die du immer wieder erledigst – seit Beginn">
         Wiederkehrende Aufgaben
       </SectionTitle>
       <div className="mt-3 divide-y divide-line">
@@ -184,10 +184,10 @@ export function RecurringCard({ data }: { data: InsightData }) {
                     <button
                       type="button"
                       onClick={() => makeRoutine(r)}
-                      title="Legt eine Daily Aufgabe mit Titel, Kategorie und Dauer an – die Wochentage wählst du danach selbst"
+                      title="Legt eine Routine mit Titel, Kategorie und Dauer an – die Wochentage wählst du danach selbst"
                       className="mt-0.5 inline-flex items-center gap-1 rounded-md px-1 text-[11.5px] text-ink-3 opacity-0 transition hover:bg-surface-2 hover:text-accent-text focus-visible:opacity-100 group-hover/rec:opacity-100"
                     >
-                      <Repeat size={11} /> Als Daily anlegen
+                      <Repeat size={11} /> Als Routine anlegen
                     </button>
                   </div>
                 )}
@@ -200,7 +200,7 @@ export function RecurringCard({ data }: { data: InsightData }) {
   );
 }
 
-/** Wiederkehrende Aufgabe als Daily anlegen und die neue Vorlage öffnen (Wochentage wählt man dort). */
+/** Wiederkehrende Aufgabe als Routine anlegen und die neue Vorlage öffnen (Wochentage wählt man dort). */
 async function makeRoutine(r: Recurring) {
   let id: number | null = null;
   const ok = await attempt(async () => {
@@ -245,7 +245,7 @@ export function InflowCard({ stats, data, from }: { stats: Stats; data: InsightD
   return (
     <Card className="p-5" data-testid="inflow-card">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <SectionTitle icon={<Inbox size={15} />} sub="Neu angelegte gegenüber erledigten Aufgaben (ohne Daily Aufgaben)">
+        <SectionTitle icon={<Inbox size={15} />} sub="Neu angelegte gegenüber erledigten Aufgaben (ohne Routinen)">
           Zufluss & Erledigt
         </SectionTitle>
         <Legend series={series} />

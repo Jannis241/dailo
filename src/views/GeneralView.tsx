@@ -8,7 +8,7 @@ import { TaskList } from "../components/TaskList";
 import { copyTask } from "../lib/actions";
 import { api } from "../lib/api";
 import { addDays } from "../lib/dates";
-import { attempt, useLive, useStore } from "../lib/store";
+import { attemptWith, useLive, useStore } from "../lib/store";
 
 export function GeneralView() {
   const today = useStore((s) => s.today);
@@ -45,8 +45,9 @@ export function GeneralView() {
         </div>
         <AddTaskInput
           placeholder="Neue allgemeine Aufgabe"
-          onSubmit={(title, cat, effort) => attempt(() => api.createTask(title, null, cat, effort))}
+          onSubmit={(title, cat, effort, place) => attemptWith(() => api.createTask(title, null, cat, effort, place))}
           suggest
+          top
         />
         {tasks && (
           <TaskList

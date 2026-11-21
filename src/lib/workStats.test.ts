@@ -136,7 +136,7 @@ describe("Wochenvergleich, Liegezeit, Rekorde, Planung", () => {
     expect(p).toMatchObject({ n: 3, overplanned: 1 });
   });
 
-  it("Zeit je Daily mit Trend", () => {
+  it("Zeit je Routine mit Trend", () => {
     const tasks = Array.from({ length: 6 }, (_, i) => task({ daily: true, templateId: 7, date: `2026-11-1${i}`, done: true }));
     const work = tasks.map((t, i) => session(t.id, `${t.date}T08:00:00`, i < 3 ? 20 : 30));
     const [d] = dailyTimes(data(tasks, work), "2026-11-01", TODAY);

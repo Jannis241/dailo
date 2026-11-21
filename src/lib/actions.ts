@@ -21,7 +21,7 @@ export async function deleteTask(task: Task) {
 /** Verschiebt die Aufgabe selbst (keine Kopie). `null` = in die allgemeinen Aufgaben. */
 export async function moveTask(task: Task, date: string | null) {
   if (task.kind === "daily") {
-    toast({ message: "Daily Aufgaben bleiben an ihrem Tag." });
+    toast({ message: "Routinen bleiben an ihrem Tag." });
     return;
   }
   if (task.date === date) return;
@@ -161,7 +161,7 @@ export async function startWork(task: Task) {
     if (!(await attempt(() => api.moveTask(task.id, t)))) return;
   }
   const started = await mutate(() => api.startWork(task.id));
-  // Daily Aufgaben bleiben an ihrem Tag (z. B. über Mitternacht in Arbeit)
+  // Routinen bleiben an ihrem Tag (z. B. über Mitternacht in Arbeit)
   if (started && task.kind !== "daily" && task.date && task.date < t) {
     toast({ message: `${quote(task.title)} ist jetzt auf heute (${formatRelativeInline(task.date, t)} zählt sie als verschoben)` });
   }
@@ -201,7 +201,7 @@ export const stopWork = (task: Task) => attempt(() => api.stopWork(task.id));
 export async function completeToday(task: Task) {
   const done = await mutate(() => api.completeToday(task.id));
   if (!done) return;
-  // Daily Aufgaben (z. B. über Mitternacht in Arbeit) zählen an ihrem eigenen Tag
+  // Routinen (z. B. über Mitternacht in Arbeit) zählen an ihrem eigenen Tag
   const daily = task.kind === "daily" && task.date !== null;
   toast({
     message: daily
@@ -255,8 +255,8 @@ export async function completeMany(items: Selected[]) {
 }
 
 /**
- * Mehrere Aufgaben woandershin: verschieben oder (`keep`) kopieren. Daily
- * Aufgaben und Übersprungenes bleiben, ebenso Aufgaben, die schon dort stehen.
+ * Mehrere Aufgaben woandershin: verschieben oder (`keep`) kopieren. Routinen
+ * und Übersprungenes bleiben, ebenso Aufgaben, die schon dort stehen.
  */
 export async function sendMany(items: Selected[], date: string | null, keep: boolean) {
   const all = items.map((i) => i.task).filter((x) => x.kind !== "daily" && !x.skipped);
@@ -264,7 +264,7 @@ export async function sendMany(items: Selected[], date: string | null, keep: boo
   const kept = items.length - tasks.length;
   const rest = kept ? ` · ${kept} unverändert` : "";
   if (!tasks.length) {
-    if (items.some((i) => i.task.kind === "daily")) toast({ message: "Daily Aufgaben bleiben an ihrem Tag." });
+    if (items.some((i) => i.task.kind === "daily")) toast({ message: "Routinen bleiben an ihrem Tag." });
     return;
   }
   if (keep) {

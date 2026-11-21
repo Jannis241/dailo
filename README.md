@@ -32,7 +32,7 @@ Dailo ist eine bewusst einfache To-do-App: kein Kalender, keine Konten, keine Cl
 - **Wochenübersicht** – die nächsten 7 Tage untereinander, jeder mit seinen Aufgaben und „+ Aufgabe“. Aufgaben auf einen anderen Tag oder nach *Allgemein* ziehen – mit ⌥ als Kopie. Ein Klick auf den Tageskopf öffnet den Tag mit Notiz und Stimmung.
 - **Realistisch planen** – neben der geplanten Zeit zeigt Dailo, wie lange es bei dir wirklich dauert (aus deinen gemessenen Zeiten), und markiert Tage, an denen du dir deutlich mehr vornimmst als sonst.
 - **Auch morgen & Woanders hin** – eine Aufgabe verschieben oder kopieren, auf einen Tag oder nach Allgemein: ein Ziel-Auswähler mit dem Häkchen „Auch hier behalten“. Rechtsklick öffnet das Menü einer Aufgabe; umbenannt wird per Doppelklick.
-- **Daily Aufgaben** – Routinen wie „Sport machen“ einmal anlegen, sie erscheinen jeden Tag oder an festen Wochentagen (z. B. Mo · Mi · Fr) als eigene Aufgabe. Verpasste werden nicht nachgeholt; Serien zählen nur die geplanten Tage.
+- **Routinen** – z. B. „Sport machen“ einmal anlegen, sie erscheinen jeden Tag oder an festen Wochentagen (z. B. Mo · Mi · Fr) als eigene Aufgabe. Verpasste werden nicht nachgeholt; Serien zählen nur die geplanten Tage.
 - **Überspringen** – nicht geschafft und willst es auch nicht mehr machen? Dann überspringst du die Aufgabe bewusst, statt sie zu löschen – auf Wunsch mit Grund (*Keine Zeit*, *Nicht mehr nötig*, …). Sie verschwindet aus der Liste und zählt in der Statistik ehrlich als nicht geschafft – genau wie Aufgaben, die du von einem schon begonnenen Tag auf später schiebst.
 - **In Arbeit** – markiere mit ▶, woran du gerade arbeitest: Die Aufgabe steht oben, die Zeit läuft mit (Pause; Zeit per Doppelklick nachtragen oder korrigieren). So siehst du, wie lange Dinge wirklich dauern.
 - **Notiz zum Tag** – ein Textfeld pro Tag zum Journaln oder als Erinnerung für einen zukünftigen Tag, dazu optional deine Stimmung mit einem Klick.
@@ -106,7 +106,7 @@ npm run dev:web                # oder: npm run dev:web -- --demo  (mit Demo-Verl
 Tests:
 
 ```bash
-npm run test:rust          # Datenlogik, Daily-Erzeugung, Sicherungen, Migrationen – erzeugt auch die TypeScript-Typen
+npm run test:rust          # Datenlogik, Routinen-Erzeugung, Sicherungen, Migrationen – erzeugt auch die TypeScript-Typen
 npm test                   # Datumslogik, Statistik, Erkenntnisse, Sortierung, Schnittstelle
 npm run build && npm run test:e2e   # UI-Tests in WebKit gegen das echte Backend, mit Screenshots
 ONLY="Tastatur" npm run test:e2e    # nur bestimmte Szenarien (Teil des Namens)

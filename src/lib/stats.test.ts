@@ -38,11 +38,11 @@ describe("Serien", () => {
     expect(streak(d2, TODAY, isActive).current).toBe(5);
   });
 
-  it("perfekte Tage: verpasste Daily bricht die Serie", () => {
+  it("perfekte Tage: verpasste Routine bricht die Serie", () => {
     expect(streak(days, TODAY, isPerfect)).toEqual({ current: 0, best: 3 });
   });
 
-  it("Daily-Serie nur über Tage mit Daily Aufgaben", () => {
+  it("Routinen-Serie nur über Tage mit Routinen", () => {
     const d = [
       day("2026-11-16", { total: 2, dailyTotal: 2, dailyDone: 2, done: 2 }),
       day("2026-11-17", { total: 2, dailyTotal: 2, dailyDone: 2, done: 2 }),
@@ -146,7 +146,7 @@ describe("Verlauf", () => {
 
 describe("Serie über geplante Tage", () => {
   const d = (date: string, dailyTotal: number, dailyDone: number, missed = 0) => day(date, { total: dailyTotal, done: dailyDone, dailyTotal, dailyDone, missed });
-  it("freie Tage unterbrechen die Daily-Serie nicht", () => {
+  it("freie Tage unterbrechen die Routinen-Serie nicht", () => {
     const days = [d("2026-11-16", 1, 1), d("2026-11-17", 0, 0), d("2026-11-18", 1, 1), d("2026-11-19", 0, 0), d("2026-11-20", 1, 1)];
     expect(streakOver(days, "2026-11-21", hasDailies, isDailyPerfect)).toEqual({ current: 3, best: 3 });
   });
